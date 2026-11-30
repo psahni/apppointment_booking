@@ -4,6 +4,7 @@ import type { ApplicationDatabase } from "@/db/connection";
 import { localBookingEmails } from "@/db/schema/notifications";
 import type { BookingEvents } from "@/modules/booking/events";
 import type { BookingReceipt } from "@/modules/booking/models";
+import { emailDeliveryEnabled } from "./email-provider";
 
 export function localBookingEmailEnabled(source: Record<string, string | undefined> = process.env) {
   // SMTP_HOST is required for real SMTP; an empty value uses the local fallback.
@@ -38,6 +39,7 @@ export function createPostBookingLocalEmail(
   log: (message: string) => void = console.info,
 ) {
   return async (receipt: BookingReceipt) => {
+    if (emailDeliveryEnabled(source)) return;
     if (source.SMTP_HOST?.trim()) {
       console.warn("Appointment confirmed; email not sent: SMTP delivery is not implemented yet (SMTP_DELIVERY_UNAVAILABLE).");
       return;

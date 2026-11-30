@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { dateSchema } from "@/modules/scheduling/models";
 import type { PatientContact } from "./models";
+import type { NotificationStatus } from "@/db/schema/notifications";
 
 const note = (max: number) => z.string().trim().max(max).refine((value) =>
   !Array.from(value).some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127), "Use a short note without control characters.");
@@ -21,6 +22,7 @@ export type DoctorAppointment = {
   status: "confirmed" | "cancelled" | "completed" | "no_show";
   patientCancellationLate: boolean | null;
   contact: PatientContact; canCancel: boolean; canManageCancellationDetails: boolean;
+  emailNotices: { event: "booking_created" | "appointment_cancelled"; status: NotificationStatus; attempts: number; errorCode: string | null }[];
   cancellation: { reason: string; rebookingInstruction: string; originalTimeBlocked: boolean; cancelledAt: string } | null;
 };
 export type DoctorAppointmentsView = {
