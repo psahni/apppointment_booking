@@ -23,7 +23,8 @@ export function createWhatsAppDelivery(db: ApplicationDatabase, sender: WhatsApp
       if (!job) return null;
       const [consent] = await tx.select().from(whatsappConsents).where(eq(whatsappConsents.appointmentId, job.appointmentId));
       const [visit] = await tx.select({ startsAt: appointments.startsAt, timezone: appointments.timezone, status: appointments.status,
-        patientCancelledAt: appointments.patientCancelledAt, cancelledAt: appointments.cancelledAt, whatsappNumberVerified: appointments.whatsappNumberVerified }).from(appointments).where(eq(appointments.id, job.appointmentId));
+        patientCancelledAt: appointments.patientCancelledAt, cancelledAt: appointments.cancelledAt, whatsappNumberVerified: appointments.whatsappNumberVerified,
+        cancellationReason: appointments.cancellationReason }).from(appointments).where(eq(appointments.id, job.appointmentId));
       const isCurrent = job.event === "booking_created"
         ? visit?.status === "confirmed" && visit.startsAt > now
         : visit?.status === "cancelled" && (visit.patientCancelledAt !== null || visit.cancelledAt !== null) && visit.whatsappNumberVerified;
@@ -50,6 +51,9 @@ export function createWhatsAppDelivery(db: ApplicationDatabase, sender: WhatsApp
           ? { status: "failed", errorCode: "RECIPIENT_UNAVAILABLE" }
           : await sender.send(claimed.visit, to ? {
             to, event: claimed.job.event === "appointment_cancelled" ? "appointment_cancelled" : "booking_created",
+            cancellationReason: claimed.job.event === "appointment_cancelled"
+              ? claimed.visit.cancellationReason?.replace(/\s+/g, " ").trim() || "Cancelled at your request."
+              : undefined,
             sameDaySlots: claimed.job.sameDaySlots ?? [],
             bookingUrl: appUrl ? bookingUrlForDate(appUrl, claimed.visit.startsAt, claimed.visit.timezone) : undefined,
           } : undefined);

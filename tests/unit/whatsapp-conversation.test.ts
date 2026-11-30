@@ -43,12 +43,13 @@ describe("Meta WhatsApp conversation adapter", () => {
     const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ messages: [{ id: "wamid.synthetic" }] }));
     const sender = createMetaCancellationSender(readConversationMetaConfig({ WHATSAPP_CONVERSATION_ENABLED: "true", ...config })!, request);
     await expect(sender.send({ startsAt: new Date("2026-11-10T09:00:00Z"), timezone: "UTC" }, {
-      to: "+919876543210", event: "appointment_cancelled", sameDaySlots: ["09:20", "09:40"],
+      to: "+919876543210", event: "appointment_cancelled", cancellationReason: "Doctor unavailable", sameDaySlots: ["09:20", "09:40"],
       bookingUrl: "https://clinic.example/book?date=2026-11-10",
     })).resolves.toEqual({ status: "accepted", apiMessageId: "wamid.synthetic" });
     const payload = JSON.parse(String(request.mock.calls[0][1]?.body));
     expect(payload).toMatchObject({ to: "919876543210", type: "template", template: { name: "appointment_cancelled", language: { code: "en_US" }, components: [{ type: "body", parameters: [
-      { type: "text" }, { type: "text", text: "UTC" }, { type: "text", text: "09:20, 09:40" },
+      { type: "text" }, { type: "text", text: "UTC" }, { type: "text", text: "Doctor unavailable" },
+      { type: "text", text: "09:20, 09:40" },
       { type: "text", text: "https://clinic.example/book?date=2026-11-10" },
     ] }] } });
     expect(JSON.stringify(payload)).not.toContain(config.WHATSAPP_ACCESS_TOKEN);
@@ -57,9 +58,10 @@ describe("Meta WhatsApp conversation adapter", () => {
     const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ messages: [{ id: "wamid.synthetic" }] }));
     const sender = createMetaCancellationSender(readConversationMetaConfig({ WHATSAPP_CONVERSATION_ENABLED: "true", ...config })!, request);
     await sender.send({ startsAt: new Date("2026-11-10T09:00:00Z"), timezone: "UTC" }, {
-      to: "+919876543210", event: "appointment_cancelled", sameDaySlots: [], bookingUrl: "https://clinic.example/book?date=2026-11-10",
+      to: "+919876543210", event: "appointment_cancelled", cancellationReason: "Doctor unavailable", sameDaySlots: [], bookingUrl: "https://clinic.example/book?date=2026-11-10",
     });
     const payload = JSON.parse(String(request.mock.calls[0][1]?.body));
+    expect(payload.template.components[0].parameters).toContainEqual({ type: "text", text: "Doctor unavailable" });
     expect(payload.template.components[0].parameters).toContainEqual({ type: "text", text: "No same-day slots are available." });
     expect(payload.template.components[0].parameters).toContainEqual({ type: "text", text: "https://clinic.example/book?date=2026-11-10" });
   });

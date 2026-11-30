@@ -79,6 +79,7 @@ export function createMetaCancellationSender(config: ConversationMetaConfig, req
           name: config.WHATSAPP_CANCELLATION_TEMPLATE_NAME, language: { code: config.WHATSAPP_CANCELLATION_TEMPLATE_LANGUAGE },
           components: [{ type: "body", parameters: [
             { type: "text", text: when }, { type: "text", text: visit.timezone },
+            { type: "text", text: destination.cancellationReason ?? "Cancelled at your request." },
             { type: "text", text: destination.sameDaySlots?.length ? destination.sameDaySlots.join(", ") : "No same-day slots are available." },
             { type: "text", text: destination.bookingUrl ?? "Open the clinic booking page to choose another date." },
           ] }],
