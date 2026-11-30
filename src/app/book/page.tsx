@@ -9,9 +9,13 @@ import { BookingForm } from "./booking-form";
 
 export const dynamic = "force-dynamic";
 
-export default async function BookAppointment() {
-  const initial = await getHostedBookingService().view(await headers()).catch((error: unknown) => {
-    if (isAPIError(error) && error.status === "UNAUTHORIZED") redirect("/login?next=/book");
+export default async function BookAppointment({ searchParams }: { searchParams: Promise<{ date?: string }> }) {
+  const { date } = await searchParams;
+  const initial = await getHostedBookingService().view(await headers(), date).catch((error: unknown) => {
+    if (isAPIError(error) && error.status === "UNAUTHORIZED") {
+      const next = date ? `/book?date=${encodeURIComponent(date)}` : "/book";
+      redirect(`/login?next=${encodeURIComponent(next)}`);
+    }
     throw new Error("Available appointments are temporarily unavailable.");
   });
   return <div className="min-h-screen"><header className="border-b bg-card"><div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 py-4 sm:px-8"><Brand /><Link href="/appointments" className="text-sm font-medium text-primary hover:underline">My appointments</Link></div></header>

@@ -20,6 +20,7 @@ export const whatsappNotifications = pgTable("whatsapp_notifications", {
   attempts: integer("attempts").notNull().default(0),
   availableAt: timestamp("available_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  sameDaySlots: text("same_day_slots").array(),
   apiMessageId: text("api_message_id"),
   errorCode: text("error_code"),
 }, (t) => [unique("whatsapp_appointment_event").on(t.appointmentId, t.event),

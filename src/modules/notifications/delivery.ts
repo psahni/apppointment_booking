@@ -5,8 +5,9 @@ import { appointments } from "@/db/schema/booking";
 import { whatsappAttempts, whatsappConsents, whatsappNotifications } from "@/db/schema/notifications";
 import { logWhatsAppFailure, type WhatsAppFailureLogger } from "./logging";
 import type { SendResult, WhatsAppSender } from "./meta";
+import { clinicDate } from "@/modules/scheduling/engine";
 
-export function createWhatsAppDelivery(db: ApplicationDatabase, sender: WhatsAppSender, clock = () => new Date(), report: WhatsAppFailureLogger = logWhatsAppFailure, recipientForAppointment?: (appointmentId: string) => Promise<string | null>) {
+export function createWhatsAppDelivery(db: ApplicationDatabase, sender: WhatsAppSender, clock = () => new Date(), report: WhatsAppFailureLogger = logWhatsAppFailure, recipientForAppointment?: (appointmentId: string) => Promise<string | null>, appUrl = process.env.APP_URL) {
   async function dispatch(appointmentId?: string, event?: "booking_created" | "appointment_cancelled"): Promise<boolean> {
     const now = clock();
     // A crashed process may have sent successfully. Never automatically resend its job.
@@ -47,7 +48,11 @@ export function createWhatsAppDelivery(db: ApplicationDatabase, sender: WhatsApp
         const to = claimed.job.event === "appointment_cancelled" ? await recipientForAppointment!(claimed.job.appointmentId) : undefined;
         result = claimed.job.event === "appointment_cancelled" && !to
           ? { status: "failed", errorCode: "RECIPIENT_UNAVAILABLE" }
-          : await sender.send(claimed.visit, to ? { to, event: claimed.job.event === "appointment_cancelled" ? "appointment_cancelled" : "booking_created" } : undefined);
+          : await sender.send(claimed.visit, to ? {
+            to, event: claimed.job.event === "appointment_cancelled" ? "appointment_cancelled" : "booking_created",
+            sameDaySlots: claimed.job.sameDaySlots ?? [],
+            bookingUrl: appUrl ? bookingUrlForDate(appUrl, claimed.visit.startsAt, claimed.visit.timezone) : undefined,
+          } : undefined);
       }
       catch { result = { status: "uncertain", errorCode: "SENDER_INTERRUPTED" }; }
     }
@@ -67,4 +72,10 @@ export function createWhatsAppDelivery(db: ApplicationDatabase, sender: WhatsApp
     return true;
   }
   return { runOnce: (event?: "booking_created" | "appointment_cancelled") => dispatch(undefined, event), sendForAppointment: (appointmentId: string) => dispatch(appointmentId), sendForAppointmentEvent: (appointmentId: string, event: "booking_created" | "appointment_cancelled") => dispatch(appointmentId, event) };
+}
+
+function bookingUrlForDate(appUrl: string, startsAt: Date, timezone: string) {
+  const url = new URL("/book", appUrl);
+  url.searchParams.set("date", clinicDate(startsAt, timezone));
+  return url.toString();
 }
