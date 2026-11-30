@@ -20,7 +20,7 @@ Native booking for one clinic, one branch and one doctor. The selected patient-b
 
 **Patient cancellation policy (#32):** Give at least two hours’ notice. Patients may cancel until the visit starts; less than two hours is recorded as a late cancellation and shown in patient/admin history. Exactly two hours is on time. After two patient cancellations, wait three hours from the second cancellation before self-booking again, or call the clinic. No cancellation fees or permanent booking bans. To change time, cancel and use **Book another appointment**; availability is checked again and the original stays cancelled if the new booking is abandoned. After start, contact the clinic. Older cancellations remain unclassified. Apply the reviewed migration explicitly before using this feature.
 
-**Doctor appointments (#9, first slice):** After applying the reviewed migration, the admin can open **Appointments** to see patient contacts and all visit statuses for a clinic-local date. Cancel a future confirmed visit with a short nonclinical reason, optional rebooking instruction and optional block of its original buffered time. Cancellation keeps history and commits all changes together. Automatic patient notices, rescheduling and status changes remain future work.
+**Doctor appointments (#9, first slice):** After applying the reviewed migration, the admin can open **Appointments** to see patient contacts and all visit statuses for a clinic-local date. Cancel a future confirmed visit with a short nonclinical reason, optional rebooking instruction and optional block of its original buffered time. Cancellation keeps history and commits all changes together. A consented WhatsApp cancellation notice includes the reason, same-day slots available at cancellation time, and a booking link filtered to that date; slots are not reserved. If no same-day slots remain, it says so and lets the patient check other dates. The patient chooses and books independently. The notice only sends for a verified WhatsApp number with active consent. Real email delivery is still deferred. Rescheduling and status changes remain future work.
 
 ## Run locally
 
@@ -162,10 +162,10 @@ Meta requires an approved template when the clinic starts a WhatsApp conversatio
 2. Go to **Message templates → Manage templates → Create Template**. Select **Utility → Default → Next**.
 3. Name it `appointment_cancelled`, select **English (US)**, and paste this body:
 
-   > Your clinic appointment scheduled for {{1}} ({{2}}) has been cancelled. Please contact the clinic if you would like to book another appointment.
+   > Your clinic appointment scheduled for {{1}} ({{2}}) has been cancelled. Reason: {{3}}. Same-day slots currently available: {{4}}. These are not reserved and may be taken. Choose a time here: {{5}}
 
-4. Enter sample values `26 Nov 2026, 15:30` for `{{1}}` (appointment date and time) and `Europe/London` for `{{2}}` (timezone). Select **Submit for Review**.
-5. Wait for **Active**. The app defaults are `WHATSAPP_CANCELLATION_TEMPLATE_NAME=appointment_cancelled` and `WHATSAPP_CANCELLATION_TEMPLATE_LANGUAGE=en_US`. Book a new demo appointment in WhatsApp, opt in to updates, cancel it as the doctor, and check the patient's chat.
+4. Enter sample values `26 Nov 2026, 15:30` for `{{1}}`, `Europe/London` for `{{2}}`, `Doctor unavailable` for `{{3}}` (short nonclinical cancellation reason), `15:30, 16:00` for `{{4}}` (same-day available slots, or the no-slots message), and `https://clinic.example/book?date=2026-11-26` for `{{5}}` (booking link). Select **Submit for Review**.
+5. Wait for **Active**. The app defaults are `WHATSAPP_CANCELLATION_TEMPLATE_NAME=appointment_cancelled` and `WHATSAPP_CANCELLATION_TEMPLATE_LANGUAGE=en_US`. Book a demo appointment in WhatsApp, opt in to updates, cancel it as the doctor, and check the patient's chat. Meta template approval and actual sending require the configured sender and credentials.
 
 ## Local clinic booking email preview
 
