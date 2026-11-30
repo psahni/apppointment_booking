@@ -1,5 +1,5 @@
 import { createPostBookingLocalEmail, localBookingEmailEnabled, localEmailBookingEvents } from "@/modules/notifications/local-booking-email";
-import { localBookingEmails, whatsappAttempts, whatsappConsents, whatsappNotifications, whatsappPatientLinks } from "@/db/schema/notifications";
+import { emailNotifications, localBookingEmails, whatsappAttempts, whatsappConsents, whatsappNotifications, whatsappPatientLinks } from "@/db/schema/notifications";
 import { createPostBookingWhatsApp } from "@/modules/notifications/post-booking";
 import type { SendResult } from "@/modules/notifications/meta";
 import { createWhatsAppDelivery } from "@/modules/notifications/delivery";
@@ -36,6 +36,9 @@ import { createClinicBookingAvailability } from "@/modules/booking/clinic-bookin
 import { createClinicAvailabilityHandler, createClinicBookingHandler } from "@/modules/booking/clinic-booking-http";
 import { whatsappBookingEvents } from "@/modules/notifications/booking-events";
 import { whatsappCancellationEvents } from "@/modules/notifications/cancellation-events";
+import { emailBookingEvents, emailCancellationEvents } from "@/modules/notifications/email-events";
+import { createEmailDelivery } from "@/modules/notifications/email-delivery";
+import type { EmailSender } from "@/modules/notifications/email-provider";
 import { unconfiguredMailer } from "@/platform/mail";
 
 const baseURL = "http://localhost:3000", date = "2026-11-10";
@@ -1902,6 +1905,53 @@ describe("staff cancellation of clinic-created appointments", () => {
     } finally {
       await database.db.execute(sql`DROP TRIGGER reject_staff_cancel ON booking_audit`);
       await database.db.execute(sql`DROP FUNCTION reject_staff_cancel()`);
+    }
+  });
+});
+
+describe("Resend appointment email outbox", () => {
+  it("commits confirmation and staff cancellation jobs before mocked delivery and preserves cancellations on failure", async () => {
+    const previous = process.env.EMAIL_DELIEVERY_ON;
+    process.env.EMAIL_DELIEVERY_ON = "true";
+    try {
+      const booking = createBookingService(database.db, { ...identity.access, requirePatientAccess: createPatientBookingAccess(identity.patient) }, protection, clock, emailBookingEvents);
+      const confirmed = await booking.bookPatient(credentials.patient, input());
+      let [confirmation] = await database.db.select().from(emailNotifications).where(eq(emailNotifications.appointmentId, confirmed.id));
+      expect(confirmation).toMatchObject({ event: "booking_created", status: "pending" });
+
+      const emailSender: EmailSender = { send: vi.fn(async (message) => {
+        if (message.subject.startsWith("Appointment confirmed")) {
+          expect(message.to).toBe(adminEmail);
+          expect(message.text).toContain("is confirmed");
+          expect(message.idempotencyKey).toBe(`appointment-booking_created-${confirmed.id}`);
+          return { status: "accepted" as const, providerMessageId: "email_confirmation_test" };
+        }
+        expect(message.text).toContain("Reason: Doctor unavailable");
+        expect(message.text).toContain("Available times on the same day:");
+        expect(message.text).toContain("These times are not reserved");
+        return { status: "failed" as const, errorCode: "RESEND_REJECTED" };
+      }) };
+      const delivery = createEmailDelivery(database.db, emailSender, protection, baseURL, { EMAIL_DELIEVERY_ON: "true" }, clock, vi.fn());
+      expect(await delivery.sendForAppointmentEvent(confirmed.id, "booking_created")).toBe(true);
+      [confirmation] = await database.db.select().from(emailNotifications).where(eq(emailNotifications.appointmentId, confirmed.id));
+      expect(confirmation).toMatchObject({ status: "accepted", providerMessageId: "email_confirmation_test", attempts: 1 });
+
+      const clinicVisit = await booking.bookForClinic(credentials.admin, clinicInput(`${date}T09:20:00Z`));
+      const doctor = createDoctorAppointmentsService(database.db, identity.access, () => protection, clock, emailCancellationEvents);
+      await doctor.cancel(credentials.admin, doctorInput(clinicVisit.id));
+      const [cancellation] = await database.db.select().from(emailNotifications).where(and(eq(emailNotifications.appointmentId, clinicVisit.id), eq(emailNotifications.event, "appointment_cancelled")));
+      expect(cancellation).toMatchObject({ event: "appointment_cancelled", status: "pending" });
+      expect(cancellation.sameDaySlots).toContain("9:20 AM – 9:40 AM");
+      expect(await delivery.sendForAppointmentEvent(clinicVisit.id, "appointment_cancelled")).toBe(true);
+      const [failed] = await database.db.select().from(emailNotifications).where(eq(emailNotifications.id, cancellation.id));
+      expect(failed).toMatchObject({ status: "failed", errorCode: "RESEND_REJECTED", attempts: 1 });
+      expect((await database.db.select().from(appointments).where(eq(appointments.id, clinicVisit.id)))[0]).toMatchObject({ status: "cancelled", cancellationReason: "Doctor unavailable" });
+      await expect(doctor.retryEmailNotice(credentials.staff, clinicVisit.id, "appointment_cancelled")).resolves.toEqual({ status: "pending" });
+      const [retried] = await database.db.select().from(emailNotifications).where(eq(emailNotifications.id, cancellation.id));
+      expect(retried).toMatchObject({ status: "pending", attempts: 1 });
+    } finally {
+      if (previous === undefined) delete process.env.EMAIL_DELIEVERY_ON;
+      else process.env.EMAIL_DELIEVERY_ON = previous;
     }
   });
 });

@@ -63,7 +63,7 @@ test("doctor reviews contacts, abandons cancellation by keyboard and cancels wit
   await open(page); await modal(page).getByLabel("Cancellation reason", { exact: true }).fill("Doctor unavailable");
   await modal(page).getByLabel("Rebooking instruction (optional)", { exact: true }).fill("Please choose another available time.");
   await modal(page).getByRole("checkbox").check();
-  await expect(modal(page)).toContainText("A WhatsApp notice with same-day slots is attempted only for a verified number with active consent. Email delivery is not configured.");
+  await expect(modal(page)).toContainText("A WhatsApp notice with same-day slots is attempted only for a verified number with active consent. A cancellation email is queued when Resend email delivery is enabled.");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath("mobile-doctor-cancellation.png") });
   await modal(page).getByRole("button", { name: "Cancel appointment", exact: true }).click();
