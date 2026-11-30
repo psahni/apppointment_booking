@@ -42,10 +42,26 @@ describe("Meta WhatsApp conversation adapter", () => {
   it("uses the approved cancellation template for the verified patient recipient", async () => {
     const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ messages: [{ id: "wamid.synthetic" }] }));
     const sender = createMetaCancellationSender(readConversationMetaConfig({ WHATSAPP_CONVERSATION_ENABLED: "true", ...config })!, request);
-    await expect(sender.send({ startsAt: new Date("2026-11-10T09:00:00Z"), timezone: "UTC" }, { to: "+919876543210", event: "appointment_cancelled" })).resolves.toEqual({ status: "accepted", apiMessageId: "wamid.synthetic" });
+    await expect(sender.send({ startsAt: new Date("2026-11-10T09:00:00Z"), timezone: "UTC" }, {
+      to: "+919876543210", event: "appointment_cancelled", sameDaySlots: ["09:20", "09:40"],
+      bookingUrl: "https://clinic.example/book?date=2026-11-10",
+    })).resolves.toEqual({ status: "accepted", apiMessageId: "wamid.synthetic" });
     const payload = JSON.parse(String(request.mock.calls[0][1]?.body));
-    expect(payload).toMatchObject({ to: "919876543210", type: "template", template: { name: "appointment_cancelled", language: { code: "en_US" }, components: [{ type: "body", parameters: [{ type: "text" }, { type: "text", text: "UTC" }] }] } });
+    expect(payload).toMatchObject({ to: "919876543210", type: "template", template: { name: "appointment_cancelled", language: { code: "en_US" }, components: [{ type: "body", parameters: [
+      { type: "text" }, { type: "text", text: "UTC" }, { type: "text", text: "09:20, 09:40" },
+      { type: "text", text: "https://clinic.example/book?date=2026-11-10" },
+    ] }] } });
     expect(JSON.stringify(payload)).not.toContain(config.WHATSAPP_ACCESS_TOKEN);
+  });
+  it("tells the patient when the cancelled day has no available slots", async () => {
+    const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ messages: [{ id: "wamid.synthetic" }] }));
+    const sender = createMetaCancellationSender(readConversationMetaConfig({ WHATSAPP_CONVERSATION_ENABLED: "true", ...config })!, request);
+    await sender.send({ startsAt: new Date("2026-11-10T09:00:00Z"), timezone: "UTC" }, {
+      to: "+919876543210", event: "appointment_cancelled", sameDaySlots: [], bookingUrl: "https://clinic.example/book?date=2026-11-10",
+    });
+    const payload = JSON.parse(String(request.mock.calls[0][1]?.body));
+    expect(payload.template.components[0].parameters).toContainEqual({ type: "text", text: "No same-day slots are available." });
+    expect(payload.template.components[0].parameters).toContainEqual({ type: "text", text: "https://clinic.example/book?date=2026-11-10" });
   });
   it("classifies Meta rate limits and temporary failures without exposing response bodies", async () => {
     for (const [status, code] of [[429, "META_RATE_LIMIT"], [503, "META_TEMPORARY_FAILURE"]] as const) {

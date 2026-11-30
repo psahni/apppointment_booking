@@ -474,10 +474,11 @@ describe("WhatsApp conversational booking", () => {
     await cancel.cancel(credentials.patient, { appointmentId: receipt.id });
     const [job] = await database.db.select().from(whatsappNotifications).where(and(eq(whatsappNotifications.appointmentId, receipt.id), eq(whatsappNotifications.event, "appointment_cancelled")));
     expect(job?.status).toBe("pending");
-    const sender = { send: vi.fn(async (_visit: { startsAt: Date; timezone: string }, destination?: { to: string; event: "booking_created" | "appointment_cancelled" }) => {
-      expect(destination).toEqual({ to: "+919876543210", event: "appointment_cancelled" }); return { status: "accepted" as const, apiMessageId: "wamid.synthetic" };
+    const sender = { send: vi.fn(async (_visit: { startsAt: Date; timezone: string }, destination?: { to: string; event: "booking_created" | "appointment_cancelled"; sameDaySlots?: string[]; bookingUrl?: string }) => {
+      expect(destination).toMatchObject({ to: "+919876543210", event: "appointment_cancelled", bookingUrl: "http://localhost:3000/book?date=2026-11-10" });
+      expect(destination?.sameDaySlots).toContain("9:00 AM – 9:20 AM"); return { status: "accepted" as const, apiMessageId: "wamid.synthetic" };
     }) };
-    const delivery = createWhatsAppDelivery(database.db, sender, clock, vi.fn(), async () => "+919876543210");
+    const delivery = createWhatsAppDelivery(database.db, sender, clock, vi.fn(), async () => "+919876543210", baseURL);
     expect(await delivery.sendForAppointmentEvent(receipt.id, "appointment_cancelled")).toBe(true);
     expect(sender.send).toHaveBeenCalledTimes(1);
     const [sent] = await database.db.select().from(whatsappNotifications).where(eq(whatsappNotifications.id, job.id));
@@ -489,13 +490,32 @@ describe("WhatsApp conversational booking", () => {
     await doctor.cancel(credentials.admin, doctorInput(second.id));
     const [clinicCancellation] = await database.db.select().from(whatsappNotifications).where(and(eq(whatsappNotifications.appointmentId, second.id), eq(whatsappNotifications.event, "appointment_cancelled")));
     expect(clinicCancellation?.status).toBe("pending");
-    const dynamicSender = { send: vi.fn(async (_visit: { startsAt: Date; timezone: string }, destination?: { to: string; event: "booking_created" | "appointment_cancelled" }) => {
-      expect(destination).toEqual({ to: "+919876543211", event: "appointment_cancelled" }); return { status: "accepted" as const };
+    const dynamicSender = { send: vi.fn(async (_visit: { startsAt: Date; timezone: string }, destination?: { to: string; event: "booking_created" | "appointment_cancelled"; sameDaySlots?: string[]; bookingUrl?: string }) => {
+      expect(destination).toMatchObject({ to: "+919876543211", event: "appointment_cancelled", bookingUrl: "http://localhost:3000/book?date=2026-11-10" });
+      expect(destination?.sameDaySlots).toContain("9:20 AM – 9:40 AM"); return { status: "accepted" as const };
     }) };
-    const dynamicDelivery = createWhatsAppDelivery(database.db, dynamicSender, clock, vi.fn(), async () => "+919876543211");
+    const dynamicDelivery = createWhatsAppDelivery(database.db, dynamicSender, clock, vi.fn(), async () => "+919876543211", baseURL);
     expect(await dynamicDelivery.runOnce("booking_created")).toBe(false);
     expect(await dynamicDelivery.runOnce("appointment_cancelled")).toBe(true);
     expect(dynamicSender.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("stores an empty same-day slot list when a staff cancellation blocks the only slot", async () => {
+    await schedule.saveOverride(credentials.admin, { date, mode: "custom", intervals: [{ start: "09:00", end: "09:20" }] });
+    const waBooking = createBookingService(database.db, { ...identity.access, requirePatientAccess: createPatientBookingAccess(identity.patient) }, protection, clock, whatsappBookingEvents);
+    const principal = await identity.patientAccess.requirePatientAccess(credentials.patient);
+    const receipt = await waBooking.bookForWhatsApp(principal, { requestId: randomUUID(), startsAt: `${date}T09:00:00Z`, name: "Synthetic WhatsApp Patient", phone: "+919876543210", whatsappConsent: true });
+    const doctor = createDoctorAppointmentsService(database.db, identity.access, () => protection, clock, whatsappCancellationEvents);
+    await doctor.cancel(credentials.admin, { ...doctorInput(receipt.id, true), rebookingInstruction: "Please choose another date." });
+    const [job] = await database.db.select().from(whatsappNotifications).where(and(eq(whatsappNotifications.appointmentId, receipt.id), eq(whatsappNotifications.event, "appointment_cancelled")));
+    expect(job?.sameDaySlots).toEqual([]);
+
+    const sender = { send: vi.fn(async (_visit: { startsAt: Date; timezone: string }, destination?: { to: string; event: "booking_created" | "appointment_cancelled"; sameDaySlots?: string[]; bookingUrl?: string }) => {
+      expect(destination).toMatchObject({ sameDaySlots: [], bookingUrl: "http://localhost:3000/book?date=2026-11-10" });
+      return { status: "accepted" as const };
+    }) };
+    await createWhatsAppDelivery(database.db, sender, clock, vi.fn(), async () => "+919876543210", baseURL).runOnce("appointment_cancelled");
+    expect(sender.send).toHaveBeenCalledTimes(1);
   });
 });
 
