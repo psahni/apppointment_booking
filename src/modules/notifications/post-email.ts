@@ -13,6 +13,10 @@ export function createPostCancellationEmail(getDatabase: () => ApplicationDataba
   return async (receipt: CancellationReceipt) => deliver(getDatabase, receipt.id, "appointment_cancelled", source);
 }
 
+export function createPostEmailNotification(getDatabase: () => ApplicationDatabase, source: Record<string, string | undefined> = process.env) {
+  return async (appointmentId: string, event: "booking_created" | "appointment_cancelled") => deliver(getDatabase, appointmentId, event, source);
+}
+
 async function deliver(getDatabase: () => ApplicationDatabase, appointmentId: string,
   event: "booking_created" | "appointment_cancelled", source: Record<string, string | undefined>) {
   if (!emailDeliveryEnabled(source)) return;

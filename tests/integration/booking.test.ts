@@ -1414,7 +1414,7 @@ describe("WhatsApp Phase 1", () => {
   const enabledService = () => createBookingService(database.db, { ...identity.access, requirePatientAccess: createPatientBookingAccess(identity.patient) }, protection, clock, whatsappBookingEvents);
   const withdrawalHandler = () => createWhatsAppConsentHandler(database.db, identity.patientAccess, () => baseURL);
   const jobs = () => database.db.select().from(whatsappNotifications);
-  const directEnv = { WHATSAPP_ENABLED: "true", WHATSAPP_USE_WORKER: "false", WHATSAPP_ACCESS_TOKEN: "synthetic-token", WHATSAPP_API_VERSION: "v25.0", WHATSAPP_TEST_PHONE_NUMBER_ID: "123456", WHATSAPP_TEST_RECIPIENT: "+919876543210", WHATSAPP_TEMPLATE_NAME: "hello_world", WHATSAPP_TEMPLATE_LANGUAGE: "en_US" };
+  const directEnv = { WHATSAPP_ENABLED: "true", WHATSAPP_ACCESS_TOKEN: "synthetic-token", WHATSAPP_API_VERSION: "v25.0", WHATSAPP_TEST_PHONE_NUMBER_ID: "123456", WHATSAPP_TEST_RECIPIENT: "+919876543210", WHATSAPP_TEMPLATE_NAME: "hello_world", WHATSAPP_TEMPLATE_LANGUAGE: "en_US" };
   it("stores channel-specific notification state in the single shared table", async () => {
     const rows = await database.db.execute(sql`SELECT to_regclass('public.notifications') AS shared, to_regclass('public.whatsapp_notifications') AS whatsapp, to_regclass('public.email_notifications') AS email, to_regclass('public.whatsapp_attempts') AS whatsapp_attempts, to_regclass('public.email_attempts') AS email_attempts`);
     expect(rows.rows[0]).toEqual({ shared: "notifications", whatsapp: null, email: null, whatsapp_attempts: null, email_attempts: null });
@@ -1941,7 +1941,7 @@ describe("Resend appointment email outbox", () => {
       const [failed] = await database.db.select().from(emailNotifications).where(eq(emailNotifications.id, cancellation.id));
       expect(failed).toMatchObject({ status: "failed", errorCode: "RESEND_REJECTED", attempts: 1 });
       expect((await database.db.select().from(appointments).where(eq(appointments.id, clinicVisit.id)))[0]).toMatchObject({ status: "cancelled", cancellationReason: "Doctor unavailable" });
-      await expect(doctor.retryEmailNotice(credentials.staff, clinicVisit.id, "appointment_cancelled")).resolves.toEqual({ status: "pending" });
+      await expect(doctor.retryNotification(credentials.staff, clinicVisit.id, "appointment_cancelled", "email")).resolves.toEqual({ status: "pending", appointmentId: clinicVisit.id, event: "appointment_cancelled", channel: "email" });
       const [retried] = await database.db.select().from(emailNotifications).where(eq(emailNotifications.id, cancellation.id));
       expect(retried).toMatchObject({ status: "pending", attempts: 1 });
     } finally {

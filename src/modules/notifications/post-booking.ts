@@ -18,7 +18,7 @@ export function createPostBookingWhatsApp(
       const config = readWhatsAppConfig(source);
       if (!config) return;
       // Process only this committed appointment, never drain other patients' jobs.
-      await createWhatsAppDelivery(getDatabase(), getSender(config), clock, report).sendForAppointment(receipt.id);
+      await createWhatsAppDelivery(getDatabase(), getSender(config), clock, report).sendForAppointmentEvent(receipt.id, "booking_created");
     } catch {
       // Includes misconfiguration and result-persistence failures after COMMIT.
       // A possibly accepted send is not retried automatically; its saved claim
