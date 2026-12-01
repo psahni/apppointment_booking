@@ -1,0 +1,1 @@
+ALTER TABLE "whatsapp_notifications" ADD COLUMN "same_day_slots" text[];

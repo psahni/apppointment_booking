@@ -1,8 +1,9 @@
 import "server-only";
-import { and, asc, eq, gte, gt, lt, sql } from "drizzle-orm";
+import { and, asc, eq, gte, gt, inArray, lt, sql } from "drizzle-orm";
 import type { ApplicationDatabase } from "@/db/connection";
 import { staffAccess, staffSession } from "@/db/schema/auth";
 import { appointments, bookingAudit } from "@/db/schema/booking";
+import { emailNotifications } from "@/db/schema/notifications";
 import { doctorProfile } from "@/db/schema/clinic";
 import { reservations } from "@/db/schema/scheduling";
 import { readClinicConfiguration } from "@/modules/clinic/repository";
@@ -12,6 +13,7 @@ import type { ContactProtection } from "./contact-protection";
 import { doctorCancellationSchema, doctorDateSchema, type DoctorAppointmentsView } from "./doctor-models";
 import { BookingError, type CancellationReceipt } from "./models";
 import type { BookingCancellationEvents } from "./events";
+import { emailDeliveryEnabled } from "@/modules/notifications/email-provider";
 
 type ClinicAccess = {
   requireClinicAccess(headers: Headers): Promise<ClinicPrincipal>;
@@ -27,11 +29,17 @@ export function createDoctorAppointmentsService(db: ApplicationDatabase, access:
       const now = clock(), date = requested ?? clinicDate(now, config.timezone), bounds = dayBounds(date, config.timezone);
       const rows = await tx.select().from(appointments).where(and(eq(appointments.doctorId, 1),
         gte(appointments.startsAt, bounds.start), lt(appointments.startsAt, bounds.end))).orderBy(asc(appointments.startsAt), asc(appointments.id));
+      const notices = rows.length ? await tx.select({ appointmentId: emailNotifications.appointmentId, event: emailNotifications.event,
+        status: emailNotifications.status, attempts: emailNotifications.attempts, errorCode: emailNotifications.errorCode })
+        .from(emailNotifications).where(inArray(emailNotifications.appointmentId, rows.map((row) => row.id))) : [];
+      const noticesByAppointment = new Map<string, typeof notices>();
+      for (const notice of notices) noticesByAppointment.set(notice.appointmentId, [...(noticesByAppointment.get(notice.appointmentId) ?? []), notice]);
       // Initialize the key only after authorization and only when contacts need reading.
       const protection = rows.length ? getProtection() : null;
       return { configured: true, date, timezone: config.timezone, appointments: rows.map((row) => ({
         id: row.id, startsAt: row.startsAt.toISOString(), endsAt: row.endsAt.toISOString(), bookedTimezone: row.timezone,
         status: row.status, patientCancellationLate: row.patientCancellationLate, contact: protection!.decrypt(row.id, row.contactCiphertext),
+        emailNotices: noticesByAppointment.get(row.id) ?? [],
         canCancel: (principal.role === "admin" || row.source === "clinic") && row.status === "confirmed" && row.startsAt > now,
         canManageCancellationDetails: principal.role === "admin",
         cancellation: row.cancelledByStaffId ? { reason: row.cancellationReason!, rebookingInstruction: row.rebookingInstruction!,
@@ -86,5 +94,16 @@ export function createDoctorAppointmentsService(db: ApplicationDatabase, access:
       return receipt;
     }, { isolationLevel: "read committed" });
   }
-  return { view, cancel };
+  async function retryEmailNotice(headers: Headers, appointmentId: string, event: "booking_created" | "appointment_cancelled") {
+    await access.requireClinicAccess(headers);
+    if (!emailDeliveryEnabled()) throw new BookingError(409, "EMAIL_RETRY_UNAVAILABLE", "Email delivery is disabled. Enable Resend email delivery before retrying.");
+    return db.transaction(async (tx) => {
+      const [notice] = await tx.select().from(emailNotifications).where(and(eq(emailNotifications.appointmentId, appointmentId), eq(emailNotifications.event, event))).for("update");
+      if (!notice || notice.status !== "failed" || notice.attempts >= 1000) throw new BookingError(409, "EMAIL_RETRY_UNAVAILABLE", "This email cannot be retried. Refresh the appointment list.");
+      const now = clock();
+      await tx.update(emailNotifications).set({ status: "pending", availableAt: now, updatedAt: now, errorCode: null }).where(eq(emailNotifications.id, notice.id));
+      return { status: "pending" as const };
+    });
+  }
+  return { view, cancel, retryEmailNotice };
 }
