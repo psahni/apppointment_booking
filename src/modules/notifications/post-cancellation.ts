@@ -7,7 +7,6 @@ import type { CancellationReceipt } from "@/modules/booking/models";
 import { createWhatsAppDelivery } from "./delivery";
 import { logWhatsAppFailure, type WhatsAppFailureLogger } from "./logging";
 import { createMetaCancellationSender, readConversationMetaConfig } from "./meta-conversation";
-import { isWhatsAppWorkerEnabled } from "./meta";
 
 export function createPostCancellationWhatsApp(
   getDatabase: () => ApplicationDatabase,
@@ -17,7 +16,6 @@ export function createPostCancellationWhatsApp(
 ) {
   return async (receipt: CancellationReceipt): Promise<void> => {
     try {
-      if (isWhatsAppWorkerEnabled(source)) return;
       const config = readConversationMetaConfig(source);
       if (!config) return;
       const db = getDatabase(), protection = createContactProtection(source.BOOKING_DATA_KEY);
