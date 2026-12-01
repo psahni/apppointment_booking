@@ -120,6 +120,13 @@
       "when": 1796068800000,
       "tag": "0016_email_delivery",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796126400000,
+      "tag": "0017_shared_notifications",
+      "breakpoints": true
     }
   ]
 }

@@ -7,7 +7,7 @@ import { eq, sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { expect, inject, it } from "vitest";
 import { createDatabase } from "@/db/connection";
-import { whatsappConsents, whatsappNotifications, whatsappAttempts } from "@/db/schema/notifications";
+import { whatsappConsents, whatsappNotifications } from "@/db/schema/notifications";
 import { appointments, bookingRequests } from "@/db/schema/booking";
 import { createContactProtection } from "@/modules/booking/contact-protection";
 
@@ -46,7 +46,7 @@ it("upgrades existing confirmed/cancelled history through 0008 without changing 
     expect(protection.decrypt(id, upgraded.contactCiphertext)).toEqual(contact);
     expect((await database.db.select().from(appointments).where(eq(appointments.id, cancelled)))[0]).toMatchObject({ status: "cancelled", reservationId: null, cancelledByStaffId: null, patientCancelledAt: null, patientCancellationLate: null });
     expect((await database.db.select().from(bookingRequests))[0].receipt).toEqual(receipt);
-    for (const table of [whatsappConsents, whatsappNotifications, whatsappAttempts]) expect(await database.db.select().from(table)).toHaveLength(0);
+    for (const table of [whatsappConsents, whatsappNotifications]) expect(await database.db.select().from(table)).toHaveLength(0);
     expect((await database.db.execute(sql`select conname from pg_constraint where conname = 'reservation_no_overlap'`)).rows).toHaveLength(1);
     await expect(database.pool.query("INSERT INTO reservations (doctor_id,kind,starts_at,ends_at) VALUES (1,'block','2026-12-01T09:05Z','2026-12-01T09:15Z')")).rejects.toMatchObject({ code: "23P01" });
     await expect(database.db.update(appointments).set({ cancelledAt: new Date() }).where(eq(appointments.id, id))).rejects.toThrow();

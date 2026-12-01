@@ -31,7 +31,7 @@ export function createDoctorAppointmentsService(db: ApplicationDatabase, access:
         gte(appointments.startsAt, bounds.start), lt(appointments.startsAt, bounds.end))).orderBy(asc(appointments.startsAt), asc(appointments.id));
       const notices = rows.length ? await tx.select({ appointmentId: emailNotifications.appointmentId, event: emailNotifications.event,
         status: emailNotifications.status, attempts: emailNotifications.attempts, errorCode: emailNotifications.errorCode })
-        .from(emailNotifications).where(inArray(emailNotifications.appointmentId, rows.map((row) => row.id))) : [];
+        .from(emailNotifications).where(and(eq(emailNotifications.channel, "email"), inArray(emailNotifications.appointmentId, rows.map((row) => row.id)))) : [];
       const noticesByAppointment = new Map<string, typeof notices>();
       for (const notice of notices) noticesByAppointment.set(notice.appointmentId, [...(noticesByAppointment.get(notice.appointmentId) ?? []), notice]);
       // Initialize the key only after authorization and only when contacts need reading.
@@ -98,7 +98,7 @@ export function createDoctorAppointmentsService(db: ApplicationDatabase, access:
     await access.requireClinicAccess(headers);
     if (!emailDeliveryEnabled()) throw new BookingError(409, "EMAIL_RETRY_UNAVAILABLE", "Email delivery is disabled. Enable Resend email delivery before retrying.");
     return db.transaction(async (tx) => {
-      const [notice] = await tx.select().from(emailNotifications).where(and(eq(emailNotifications.appointmentId, appointmentId), eq(emailNotifications.event, event))).for("update");
+      const [notice] = await tx.select().from(emailNotifications).where(and(eq(emailNotifications.channel, "email"), eq(emailNotifications.appointmentId, appointmentId), eq(emailNotifications.event, event))).for("update");
       if (!notice || notice.status !== "failed" || notice.attempts >= 1000) throw new BookingError(409, "EMAIL_RETRY_UNAVAILABLE", "This email cannot be retried. Refresh the appointment list.");
       const now = clock();
       await tx.update(emailNotifications).set({ status: "pending", availableAt: now, updatedAt: now, errorCode: null }).where(eq(emailNotifications.id, notice.id));

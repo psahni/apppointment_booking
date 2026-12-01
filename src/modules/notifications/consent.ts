@@ -20,7 +20,7 @@ export function createWhatsAppConsentHandler(db: ApplicationDatabase, access: Ac
       const { appointmentId } = withdrawal.parse(await request.json());
       const found = await db.transaction(async (tx) => {
         // Serialize with job claims: a completed withdrawal suppresses pending work.
-        const [job] = await tx.select().from(whatsappNotifications).where(eq(whatsappNotifications.appointmentId, appointmentId)).for("update");
+        const [job] = await tx.select().from(whatsappNotifications).where(and(eq(whatsappNotifications.channel, "whatsapp"), eq(whatsappNotifications.appointmentId, appointmentId))).for("update");
         const [appointment] = await tx.select({ id: appointments.id }).from(appointments).where(and(eq(appointments.id, appointmentId), eq(appointments.patientUserId, patient.userId)));
         if (!appointment) return false;
         // Session may have been revoked while waiting for the notification lock.
