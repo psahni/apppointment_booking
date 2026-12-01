@@ -6,7 +6,7 @@ import { emailNotifications } from "@/db/schema/notifications";
 import type { ContactProtection } from "@/modules/booking/contact-protection";
 import { clinicDate } from "@/modules/scheduling/engine";
 import { readClinicConfiguration } from "@/modules/clinic/repository";
-import { emailDeliveryEnabled, escapeEmailHtml, type EmailSender, type EmailSendResult } from "./email-provider";
+import { appointmentEmailRecipient, emailDeliveryEnabled, escapeEmailHtml, type EmailSender, type EmailSendResult } from "./email-provider";
 
 type EmailFailureReporter = (failure: { appointmentId: string; status: "failed" | "uncertain"; code: string }) => void;
 const reportEmailFailure: EmailFailureReporter = ({ appointmentId, status, code }) => {
@@ -59,7 +59,7 @@ export function createEmailDelivery(db: ApplicationDatabase, sender: EmailSender
     try {
       const contact = protection.decrypt(claimed.visit.id, claimed.visit.contactCiphertext);
       const message = appointmentEmail(claimed.job.event, claimed.visit, claimed.job.sameDaySlots ?? [], claimed.config, appUrl);
-      result = await sender.send({ ...message, to: contact.email,
+      result = await sender.send({ ...message, to: appointmentEmailRecipient(contact.email, source),
         idempotencyKey: `appointment-${claimed.job.event}-${claimed.visit.id}` });
     } catch {
       result = { status: "uncertain", errorCode: "EMAIL_DISPATCH_INTERRUPTED" };

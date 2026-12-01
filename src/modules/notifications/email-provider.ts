@@ -8,6 +8,13 @@ export function emailDeliveryEnabled(source: Record<string, string | undefined> 
   return source.EMAIL_DELIEVERY_ON === "true";
 }
 
+export function appointmentEmailRecipient(recipient: string, source: Record<string, string | undefined> = process.env) {
+  const normalized = recipient.trim().toLowerCase();
+  return source.VERCEL_ENV === "preview" && normalized.endsWith("@mapleclinic.example")
+    ? "iamprashantsahni@gmail.com"
+    : recipient;
+}
+
 export function readResendConfig(source: Record<string, string | undefined> = process.env) {
   const apiKey = source.RESEND_API_KEY?.trim(), from = source.EMAIL_FROM?.trim();
   return apiKey && from ? { apiKey, from } : null;
