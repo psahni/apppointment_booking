@@ -23,12 +23,6 @@ export function readWhatsAppConfig(source: Record<string, string | undefined> = 
 export type SendResult = { status: "accepted" | "failed" | "uncertain"; apiMessageId?: string; errorCode?: string; retryable?: boolean };
 export type WhatsAppSender = { send(visit: { startsAt: Date; timezone: string }, destination?: { to: string; event: "booking_created" | "appointment_cancelled"; cancellationReason?: string; sameDaySlots?: string[]; bookingUrl?: string }): Promise<SendResult> };
 
-export function isWhatsAppWorkerEnabled(source: Record<string, string | undefined> = process.env): boolean {
-  const flag = source.WHATSAPP_USE_WORKER ?? "true";
-  if (flag !== "true" && flag !== "false") throw new Error("WHATSAPP_USE_WORKER must be true or false.");
-  return flag === "true";
-}
-
 export function createMetaWhatsApp(config: MetaConfig, request: typeof fetch = fetch, timeoutMs = 15_000): WhatsAppSender {
   return { async send(visit) {
     const template: { name: string; language: { code: string }; components?: object[] } = { name: config.WHATSAPP_TEMPLATE_NAME, language: { code: config.WHATSAPP_TEMPLATE_LANGUAGE } };

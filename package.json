@@ -22,9 +22,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx scripts/migrate.ts",
     "db:bootstrap-admin": "node --conditions=react-server --import tsx scripts/bootstrap-admin.ts",
-    "db:local": "tsx scripts/local-postgres.ts",
-    "worker:whatsapp": "node --conditions=react-server --import tsx scripts/whatsapp-worker.ts",
-    "worker:email": "node --conditions=react-server --import tsx scripts/email-worker.ts"
+    "db:local": "tsx scripts/local-postgres.ts"
   },
   "dependencies": {
     "@js-temporal/polyfill": "0.5.1",
