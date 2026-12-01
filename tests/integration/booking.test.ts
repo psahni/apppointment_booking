@@ -1438,6 +1438,29 @@ describe("WhatsApp Phase 1", () => {
     await Promise.all([handler(httpRequest("bookings", "patient", value)), handler(httpRequest("bookings", "patient", value)), createWhatsAppDelivery(database.db, { send }, clock, report).sendForAppointment(receipt.id)]);
     expect(send).toHaveBeenCalledTimes(1);
   });
+  it("allows the fixed test sender in Vercel Preview production runtime", async () => {
+    const send = vi.fn(async (): Promise<SendResult> => ({ status: "accepted", apiMessageId: "wamid.preview" }));
+    const report = vi.fn();
+    const after = createPostBookingWhatsApp(() => database.db, { ...directEnv, NODE_ENV: "production", VERCEL_ENV: "preview" }, () => ({ send }), report, clock);
+    const handler = createPatientBookingHandler(enabledService, () => baseURL, after);
+    const response = await handler(httpRequest("bookings", "patient", { ...input(), whatsappConsent: true }));
+    const { receipt } = await response.json();
+    expect(response.status).toBe(200);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect((await jobs()).find((job) => job.appointmentId === receipt.id)).toMatchObject({ status: "accepted", providerReference: "wamid.preview" });
+    expect(report).not.toHaveBeenCalled();
+  });
+  it("records a blocked Vercel Production configuration as a safe definite failure", async () => {
+    const send = vi.fn(), report = vi.fn();
+    const after = createPostBookingWhatsApp(() => database.db, { ...directEnv, NODE_ENV: "production", VERCEL_ENV: "production" }, () => ({ send }), report, clock);
+    const handler = createPatientBookingHandler(enabledService, () => baseURL, after);
+    const response = await handler(httpRequest("bookings", "patient", { ...input(), whatsappConsent: true }));
+    const { receipt } = await response.json();
+    expect(response.status).toBe(200);
+    expect(send).not.toHaveBeenCalled();
+    expect((await jobs()).find((job) => job.appointmentId === receipt.id)).toMatchObject({ status: "failed", attempts: 0, errorCode: "WHATSAPP_CONFIGURATION_INVALID" });
+    expect(report).toHaveBeenCalledWith({ appointmentId: receipt.id, status: "failed", code: "WHATSAPP_CONFIGURATION_INVALID" });
+  });
   it("shares the active send claim across the request, its retry and a worker", async () => {
     let started!: () => void, release!: () => void;
     const sending = new Promise<void>((resolve) => { started = resolve; });
