@@ -12,7 +12,7 @@ The MVP includes native patient booking and an admin/staff interface. PostgreSQL
 
 **Approved cancellation addition (#40):** Any active staff can cancel any future confirmed clinic-created appointment, with a required nonclinical reason; admin-only blocking/rebooking instructions and patient-created cancellation remain enforced. Add date-preserving Confirmed/Cancelled agenda tabs and retain other status history. No cancellation notifications in this slice.
 
-**Current slice:** Resend email delivery for patient/staff sign-in codes, appointment confirmations and staff cancellation notices. Rescheduling email waits for the rescheduling event. The implementation uses a persisted email outbox and worker; no provider account setup, live send, deployment or real-patient use is included.
+**Current slice:** Resend email delivery for patient/staff sign-in codes, appointment confirmations and staff cancellation notices. Rescheduling email waits for the rescheduling event. Appointment email and WhatsApp notices share one persisted notification table and dispatch after the HTTP response through Next.js `after()`; no provider account setup, live send, deployment or real-patient use is included.
 
 **Delivery priority:** Complete working features one approved task at a time. Keep essential access checks, input validation and credential protection; defer sophisticated security infrastructure to the separate M6 security-hardening task.
 
@@ -90,7 +90,7 @@ The doctor uses the admin account. Collect patient email when booking. The bot r
 - **Vitest:** Availability, timezone rules, appointment changes and message formatting.
 - **Real PostgreSQL:** Competing bookings, duplicate submissions, safe rescheduling, cancellation with blocked time and migrations.
 - **Playwright:** Patient/staff email codes, admin PIN login/reset, attempt limits, disabled accounts and test-code rejection in production.
-- **Failure checks:** Google outages/retries, worker recovery, email-notice retries/duplicates/failures, suggested-slot conflicts, backup restore, mobile use and keyboard access.
+- **Failure checks:** Google outages/retries, post-response notification failures and safe retries, duplicate notifications, suggested-slot conflicts, backup restore, mobile use and keyboard access.
 
 Use synthetic patients for development and demonstrations. Resolve hosting region, privacy notices, data retention, recovery procedures and provider choices before real-patient launch. Patient phone numbers remain unverified; patients/staff verify email codes, while the admin uses a PIN.
 
