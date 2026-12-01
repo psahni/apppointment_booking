@@ -98,7 +98,13 @@ export function createDoctorAppointmentsService(db: ApplicationDatabase, access:
   }
   async function retryNotification(headers: Headers, appointmentId: string, event: "booking_created" | "appointment_cancelled", channel: "email" | "whatsapp") {
     await access.requireClinicAccess(headers);
-    const enabled = channel === "email" ? emailDeliveryEnabled() : event === "booking_created" ? Boolean(readWhatsAppConfig()) : Boolean(readConversationMetaConfig());
+    let enabled: boolean;
+    try {
+      enabled = channel === "email" ? emailDeliveryEnabled() : event === "booking_created" ? Boolean(readWhatsAppConfig()) : Boolean(readConversationMetaConfig());
+    } catch {
+      if (channel === "whatsapp") throw new BookingError(409, "NOTIFICATION_RETRY_UNAVAILABLE", "WhatsApp test sender configuration is invalid or unavailable in this Preview. Check the Preview deployment and WHATSAPP_* settings.");
+      throw new BookingError(409, "NOTIFICATION_RETRY_UNAVAILABLE", "This notification channel is disabled or not configured.");
+    }
     if (!enabled) throw new BookingError(409, "NOTIFICATION_RETRY_UNAVAILABLE", "This notification channel is disabled or not configured.");
     return db.transaction(async (tx) => {
       const [notice] = await tx.select().from(emailNotifications).where(and(eq(emailNotifications.channel, channel), eq(emailNotifications.appointmentId, appointmentId), eq(emailNotifications.event, event))).for("update");

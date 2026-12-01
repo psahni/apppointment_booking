@@ -1928,6 +1928,24 @@ describe("staff cancellation of clinic-created appointments", () => {
 });
 
 describe("Resend appointment email outbox", () => {
+  it("returns a safe actionable error for invalid Preview WhatsApp settings", async () => {
+    const names = ["WHATSAPP_ENABLED", "WHATSAPP_ACCESS_TOKEN", "WHATSAPP_API_VERSION", "WHATSAPP_TEST_PHONE_NUMBER_ID", "WHATSAPP_TEST_RECIPIENT", "WHATSAPP_TEMPLATE_NAME", "WHATSAPP_TEMPLATE_LANGUAGE", "VERCEL_ENV", "NODE_ENV"] as const;
+    const previous = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+    Reflect.set(process.env, "WHATSAPP_ENABLED", "true");
+    Reflect.set(process.env, "VERCEL_ENV", "preview");
+    Reflect.set(process.env, "NODE_ENV", "production");
+    for (const name of names.slice(1, 7)) delete process.env[name];
+    try {
+      const doctor = createDoctorAppointmentsService(database.db, identity.access, () => protection, clock);
+      await expect(doctor.retryNotification(credentials.staff, randomUUID(), "booking_created", "whatsapp"))
+        .rejects.toMatchObject({ code: "NOTIFICATION_RETRY_UNAVAILABLE", message: expect.stringContaining("Check the Preview deployment and WHATSAPP_* settings") });
+    } finally {
+      for (const name of names) {
+        if (previous[name] === undefined) delete process.env[name];
+        else Reflect.set(process.env, name, previous[name]);
+      }
+    }
+  });
   it("commits confirmation and staff cancellation jobs before mocked delivery and preserves cancellations on failure", async () => {
     const previous = process.env.EMAIL_DELIEVERY_ON;
     process.env.EMAIL_DELIEVERY_ON = "true";
