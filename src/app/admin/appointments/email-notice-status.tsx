@@ -23,7 +23,7 @@ export function EmailNoticeStatus({ appointmentId, channel, event, status, attem
   }
   return <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
     <span>{event === "booking_created" ? "Confirmation" : "Cancellation"} {channel === "email" ? "email" : "WhatsApp"}: {label}{status === "failed" ? ` (${attempts}/3 attempts)` : ""}</span>
-    {status === "failed" && attempts < 3 && <Button type="button" variant="outline" className="h-8 px-2 text-xs" disabled={busy} onClick={retry}>{busy ? "Queueing…" : `Retry ${channel === "email" ? "email" : "WhatsApp"}`}</Button>}
+    {(status === "pending" || status === "failed") && attempts < 3 && <Button type="button" variant="outline" className="h-8 px-2 text-xs" disabled={busy} onClick={retry}>{busy ? "Queueing…" : status === "pending" ? `Send ${channel === "email" ? "email" : "WhatsApp"} now` : `Retry ${channel === "email" ? "email" : "WhatsApp"}`}</Button>}
     {error && <span role="alert" className="text-red-800">{error}</span>}
   </div>;
 }

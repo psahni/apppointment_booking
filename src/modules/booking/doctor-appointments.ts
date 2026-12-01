@@ -102,7 +102,7 @@ export function createDoctorAppointmentsService(db: ApplicationDatabase, access:
     if (!enabled) throw new BookingError(409, "NOTIFICATION_RETRY_UNAVAILABLE", "This notification channel is disabled or not configured.");
     return db.transaction(async (tx) => {
       const [notice] = await tx.select().from(emailNotifications).where(and(eq(emailNotifications.channel, channel), eq(emailNotifications.appointmentId, appointmentId), eq(emailNotifications.event, event))).for("update");
-      if (!notice || notice.status !== "failed" || notice.attempts >= 3) throw new BookingError(409, "NOTIFICATION_RETRY_UNAVAILABLE", "Only definite failures can be retried, up to three attempts. Refresh the appointment list.");
+      if (!notice || !["pending", "failed"].includes(notice.status) || notice.attempts >= 3) throw new BookingError(409, "NOTIFICATION_RETRY_UNAVAILABLE", "Only pending notifications or definite failures below three attempts can be retried. Refresh the appointment list.");
       const now = clock();
       await tx.update(emailNotifications).set({ status: "pending", availableAt: now, updatedAt: now, errorCode: null }).where(eq(emailNotifications.id, notice.id));
       return { status: "pending" as const, appointmentId, event, channel };

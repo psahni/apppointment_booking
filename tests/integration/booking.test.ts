@@ -1944,6 +1944,8 @@ describe("Resend appointment email outbox", () => {
       await expect(doctor.retryNotification(credentials.staff, clinicVisit.id, "appointment_cancelled", "email")).resolves.toEqual({ status: "pending", appointmentId: clinicVisit.id, event: "appointment_cancelled", channel: "email" });
       const [retried] = await database.db.select().from(emailNotifications).where(eq(emailNotifications.id, cancellation.id));
       expect(retried).toMatchObject({ status: "pending", attempts: 1 });
+      await database.db.update(emailNotifications).set({ status: "uncertain" }).where(eq(emailNotifications.id, cancellation.id));
+      await expect(doctor.retryNotification(credentials.staff, clinicVisit.id, "appointment_cancelled", "email")).rejects.toMatchObject({ code: "NOTIFICATION_RETRY_UNAVAILABLE" });
     } finally {
       if (previous === undefined) delete process.env.EMAIL_DELIEVERY_ON;
       else process.env.EMAIL_DELIEVERY_ON = previous;
