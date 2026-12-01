@@ -2,7 +2,7 @@ import "server-only";
 import { and, asc, eq, inArray, lte } from "drizzle-orm";
 import type { ApplicationDatabase } from "@/db/connection";
 import { appointments } from "@/db/schema/booking";
-import { emailAttempts, emailNotifications } from "@/db/schema/notifications";
+import { emailNotifications } from "@/db/schema/notifications";
 import type { ContactProtection } from "@/modules/booking/contact-protection";
 import { clinicDate } from "@/modules/scheduling/engine";
 import { readClinicConfiguration } from "@/modules/clinic/repository";
@@ -21,17 +21,15 @@ export function createEmailDelivery(db: ApplicationDatabase, sender: EmailSender
     const now = clock();
     // An interrupted request may have been accepted by Resend. Keep it unresolved instead of blindly duplicating it.
     await db.transaction(async (tx) => {
-      const stale = await tx.select().from(emailNotifications).where(and(eq(emailNotifications.status, "sending"),
+      const stale = await tx.select().from(emailNotifications).where(and(eq(emailNotifications.channel, "email"), eq(emailNotifications.status, "sending"),
         lte(emailNotifications.updatedAt, new Date(now.getTime() - 60_000)), appointmentId ? eq(emailNotifications.appointmentId, appointmentId) : undefined))
         .for("update", { skipLocked: true });
       for (const job of stale) {
         await tx.update(emailNotifications).set({ status: "uncertain", errorCode: "DELIVERY_INTERRUPTED", updatedAt: now }).where(eq(emailNotifications.id, job.id));
-        await tx.update(emailAttempts).set({ status: "uncertain", errorCode: "DELIVERY_INTERRUPTED", finishedAt: now })
-          .where(and(eq(emailAttempts.notificationId, job.id), eq(emailAttempts.number, job.attempts)));
       }
     });
     const claimed = await db.transaction(async (tx) => {
-      const [job] = await tx.select().from(emailNotifications).where(and(eq(emailNotifications.status, "pending"), lte(emailNotifications.availableAt, now),
+      const [job] = await tx.select().from(emailNotifications).where(and(eq(emailNotifications.channel, "email"), eq(emailNotifications.status, "pending"), lte(emailNotifications.availableAt, now),
         appointmentId ? eq(emailNotifications.appointmentId, appointmentId) : undefined, event ? eq(emailNotifications.event, event) : undefined))
         .orderBy(asc(emailNotifications.availableAt), asc(emailNotifications.id)).limit(1).for("update", { skipLocked: true });
       if (!job) return null;
@@ -52,9 +50,8 @@ export function createEmailDelivery(db: ApplicationDatabase, sender: EmailSender
         return { suppressed: true as const };
       }
       const number = job.attempts + 1;
-      await tx.update(emailNotifications).set({ status: "sending", attempts: number, updatedAt: now, errorCode: null }).where(eq(emailNotifications.id, job.id));
-      const [attempt] = await tx.insert(emailAttempts).values({ notificationId: job.id, number, status: "sending", startedAt: now }).returning({ id: emailAttempts.id });
-      return { suppressed: false as const, job, attempt, visit, config, number };
+      await tx.update(emailNotifications).set({ status: "sending", attempts: number, startedAt: now, updatedAt: now, errorCode: null }).where(eq(emailNotifications.id, job.id));
+      return { suppressed: false as const, job, visit, config, number };
     });
     if (!claimed) return false;
     if (claimed.suppressed) return true;
@@ -69,13 +66,10 @@ export function createEmailDelivery(db: ApplicationDatabase, sender: EmailSender
     }
     const finished = clock(), retry = !appointmentId && result.status === "failed" && result.retryable && claimed.number < 3;
     await db.transaction(async (tx) => {
-      const updated = await tx.update(emailNotifications).set({ status: retry ? "pending" : result.status,
-        providerMessageId: result.providerMessageId ?? null, errorCode: result.errorCode ?? null,
+      await tx.update(emailNotifications).set({ status: retry ? "pending" : result.status,
+        providerReference: result.providerMessageId ?? null, sentAt: result.status === "accepted" ? finished : null, errorCode: result.errorCode ?? null,
         updatedAt: finished, availableAt: new Date(finished.getTime() + 60_000 * claimed.number) })
-        .where(and(eq(emailNotifications.id, claimed.job.id), inArray(emailNotifications.status, ["sending", "uncertain"]), eq(emailNotifications.attempts, claimed.number)))
-        .returning({ id: emailNotifications.id });
-      if (updated.length) await tx.update(emailAttempts).set({ status: result.status, finishedAt: finished,
-        providerMessageId: result.providerMessageId ?? null, errorCode: result.errorCode ?? null }).where(eq(emailAttempts.id, claimed.attempt.id));
+        .where(and(eq(emailNotifications.id, claimed.job.id), inArray(emailNotifications.status, ["sending", "uncertain"]), eq(emailNotifications.attempts, claimed.number)));
     });
     if (result.status === "failed" || result.status === "uncertain") report({ appointmentId: claimed.visit.id, status: result.status, code: result.errorCode ?? "EMAIL_SEND_FAILED" });
     return true;

@@ -7,6 +7,6 @@ export const whatsappBookingEvents: BookingEvents = {
     await tx.insert(whatsappConsents).values({ appointmentId: event.appointmentId, consented: event.whatsappConsent, recordedAt: event.at });
     // The conversational path sends its booking receipt in the same chat after commit;
     // never route that consent to Phase 1's fixed test recipient.
-    if (event.whatsappConsent && event.channel !== "whatsapp") await tx.insert(whatsappNotifications).values({ appointmentId: event.appointmentId, availableAt: event.at, updatedAt: event.at });
+    if (event.whatsappConsent && event.channel !== "whatsapp") await tx.insert(whatsappNotifications).values({ channel: "whatsapp", appointmentId: event.appointmentId, availableAt: event.at, updatedAt: event.at });
   },
 };

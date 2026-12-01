@@ -24,7 +24,7 @@ export const whatsappCancellationEvents: BookingCancellationEvents = {
         occupied.filter((row) => row.startsAt < bounds.end && row.endsAt > bounds.start), event.at)
         .filter((slot) => slot.availability === "available").map((slot) => slot.label);
     }
-    await tx.insert(whatsappNotifications).values({ appointmentId: event.appointmentId, event: "appointment_cancelled",
+    await tx.insert(whatsappNotifications).values({ channel: "whatsapp", appointmentId: event.appointmentId, event: "appointment_cancelled",
       availableAt: event.at, updatedAt: event.at, sameDaySlots });
   },
 };

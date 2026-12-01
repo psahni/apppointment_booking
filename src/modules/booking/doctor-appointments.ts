@@ -14,6 +14,8 @@ import { doctorCancellationSchema, doctorDateSchema, type DoctorAppointmentsView
 import { BookingError, type CancellationReceipt } from "./models";
 import type { BookingCancellationEvents } from "./events";
 import { emailDeliveryEnabled } from "@/modules/notifications/email-provider";
+import { readWhatsAppConfig } from "@/modules/notifications/meta";
+import { readConversationMetaConfig } from "@/modules/notifications/meta-conversation";
 
 type ClinicAccess = {
   requireClinicAccess(headers: Headers): Promise<ClinicPrincipal>;
@@ -29,7 +31,7 @@ export function createDoctorAppointmentsService(db: ApplicationDatabase, access:
       const now = clock(), date = requested ?? clinicDate(now, config.timezone), bounds = dayBounds(date, config.timezone);
       const rows = await tx.select().from(appointments).where(and(eq(appointments.doctorId, 1),
         gte(appointments.startsAt, bounds.start), lt(appointments.startsAt, bounds.end))).orderBy(asc(appointments.startsAt), asc(appointments.id));
-      const notices = rows.length ? await tx.select({ appointmentId: emailNotifications.appointmentId, event: emailNotifications.event,
+      const notices = rows.length ? await tx.select({ appointmentId: emailNotifications.appointmentId, channel: emailNotifications.channel, event: emailNotifications.event,
         status: emailNotifications.status, attempts: emailNotifications.attempts, errorCode: emailNotifications.errorCode })
         .from(emailNotifications).where(inArray(emailNotifications.appointmentId, rows.map((row) => row.id))) : [];
       const noticesByAppointment = new Map<string, typeof notices>();
@@ -39,7 +41,7 @@ export function createDoctorAppointmentsService(db: ApplicationDatabase, access:
       return { configured: true, date, timezone: config.timezone, appointments: rows.map((row) => ({
         id: row.id, startsAt: row.startsAt.toISOString(), endsAt: row.endsAt.toISOString(), bookedTimezone: row.timezone,
         status: row.status, patientCancellationLate: row.patientCancellationLate, contact: protection!.decrypt(row.id, row.contactCiphertext),
-        emailNotices: noticesByAppointment.get(row.id) ?? [],
+        notifications: noticesByAppointment.get(row.id) ?? [],
         canCancel: (principal.role === "admin" || row.source === "clinic") && row.status === "confirmed" && row.startsAt > now,
         canManageCancellationDetails: principal.role === "admin",
         cancellation: row.cancelledByStaffId ? { reason: row.cancellationReason!, rebookingInstruction: row.rebookingInstruction!,
@@ -94,16 +96,17 @@ export function createDoctorAppointmentsService(db: ApplicationDatabase, access:
       return receipt;
     }, { isolationLevel: "read committed" });
   }
-  async function retryEmailNotice(headers: Headers, appointmentId: string, event: "booking_created" | "appointment_cancelled") {
+  async function retryNotification(headers: Headers, appointmentId: string, event: "booking_created" | "appointment_cancelled", channel: "email" | "whatsapp") {
     await access.requireClinicAccess(headers);
-    if (!emailDeliveryEnabled()) throw new BookingError(409, "EMAIL_RETRY_UNAVAILABLE", "Email delivery is disabled. Enable Resend email delivery before retrying.");
+    const enabled = channel === "email" ? emailDeliveryEnabled() : event === "booking_created" ? Boolean(readWhatsAppConfig()) : Boolean(readConversationMetaConfig());
+    if (!enabled) throw new BookingError(409, "NOTIFICATION_RETRY_UNAVAILABLE", "This notification channel is disabled or not configured.");
     return db.transaction(async (tx) => {
-      const [notice] = await tx.select().from(emailNotifications).where(and(eq(emailNotifications.appointmentId, appointmentId), eq(emailNotifications.event, event))).for("update");
-      if (!notice || notice.status !== "failed" || notice.attempts >= 1000) throw new BookingError(409, "EMAIL_RETRY_UNAVAILABLE", "This email cannot be retried. Refresh the appointment list.");
+      const [notice] = await tx.select().from(emailNotifications).where(and(eq(emailNotifications.channel, channel), eq(emailNotifications.appointmentId, appointmentId), eq(emailNotifications.event, event))).for("update");
+      if (!notice || !["pending", "failed"].includes(notice.status) || notice.attempts >= 3) throw new BookingError(409, "NOTIFICATION_RETRY_UNAVAILABLE", "Only pending notifications or definite failures below three attempts can be retried. Refresh the appointment list.");
       const now = clock();
       await tx.update(emailNotifications).set({ status: "pending", availableAt: now, updatedAt: now, errorCode: null }).where(eq(emailNotifications.id, notice.id));
-      return { status: "pending" as const };
+      return { status: "pending" as const, appointmentId, event, channel };
     });
   }
-  return { view, cancel, retryEmailNotice };
+  return { view, cancel, retryNotification };
 }

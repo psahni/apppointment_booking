@@ -87,7 +87,7 @@ test("mobile receptionist books, cancels with a reason and switches dated status
   await withDatabase(async (db) => {
     const { rows } = await db.query("SELECT source, patient_user_id, created_by_staff_id FROM appointments");
     expect(rows[0]).toMatchObject({ source: "clinic", patient_user_id: null }); expect(rows[0].created_by_staff_id).toBeTruthy();
-    expect((await db.query("SELECT count(*)::int AS count FROM whatsapp_notifications")).rows[0].count).toBe(0);
+    expect((await db.query("SELECT count(*)::int AS count FROM notifications")).rows[0].count).toBe(0);
   });
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await page.goto("/login"); await page.getByLabel("Email", { exact: true }).fill("patient@example.test");

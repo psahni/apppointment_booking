@@ -1,5 +1,5 @@
 import { createPostBookingLocalEmail, localBookingEmailEnabled, localEmailBookingEvents } from "@/modules/notifications/local-booking-email";
-import { emailNotifications, localBookingEmails, whatsappAttempts, whatsappConsents, whatsappNotifications, whatsappPatientLinks } from "@/db/schema/notifications";
+import { emailNotifications, localBookingEmails, whatsappConsents, whatsappNotifications, whatsappPatientLinks } from "@/db/schema/notifications";
 import { createPostBookingWhatsApp } from "@/modules/notifications/post-booking";
 import type { SendResult } from "@/modules/notifications/meta";
 import { createWhatsAppDelivery } from "@/modules/notifications/delivery";
@@ -485,7 +485,7 @@ describe("WhatsApp conversational booking", () => {
     expect(await delivery.sendForAppointmentEvent(receipt.id, "appointment_cancelled")).toBe(true);
     expect(sender.send).toHaveBeenCalledTimes(1);
     const [sent] = await database.db.select().from(whatsappNotifications).where(eq(whatsappNotifications.id, job.id));
-    expect(sent).toMatchObject({ status: "accepted", apiMessageId: "wamid.synthetic", attempts: 1 });
+    expect(sent).toMatchObject({ status: "accepted", providerReference: "wamid.synthetic", attempts: 1 });
 
     const other = await identity.patientAccess.requirePatientAccess(credentials.other);
     const second = await waBooking.bookForWhatsApp(other, { requestId: randomUUID(), startsAt: `${date}T09:20:00Z`, name: "Other WhatsApp Patient", phone: "+919876543211", whatsappConsent: true });
@@ -1414,8 +1414,11 @@ describe("WhatsApp Phase 1", () => {
   const enabledService = () => createBookingService(database.db, { ...identity.access, requirePatientAccess: createPatientBookingAccess(identity.patient) }, protection, clock, whatsappBookingEvents);
   const withdrawalHandler = () => createWhatsAppConsentHandler(database.db, identity.patientAccess, () => baseURL);
   const jobs = () => database.db.select().from(whatsappNotifications);
-  const attempts = () => database.db.select().from(whatsappAttempts);
-  const directEnv = { WHATSAPP_ENABLED: "true", WHATSAPP_USE_WORKER: "false", WHATSAPP_ACCESS_TOKEN: "synthetic-token", WHATSAPP_API_VERSION: "v25.0", WHATSAPP_TEST_PHONE_NUMBER_ID: "123456", WHATSAPP_TEST_RECIPIENT: "+919876543210", WHATSAPP_TEMPLATE_NAME: "hello_world", WHATSAPP_TEMPLATE_LANGUAGE: "en_US" };
+  const directEnv = { WHATSAPP_ENABLED: "true", WHATSAPP_ACCESS_TOKEN: "synthetic-token", WHATSAPP_API_VERSION: "v25.0", WHATSAPP_TEST_PHONE_NUMBER_ID: "123456", WHATSAPP_TEST_RECIPIENT: "+919876543210", WHATSAPP_TEMPLATE_NAME: "hello_world", WHATSAPP_TEMPLATE_LANGUAGE: "en_US" };
+  it("stores channel-specific notification state in the single shared table", async () => {
+    const rows = await database.db.execute(sql`SELECT to_regclass('public.notifications') AS shared, to_regclass('public.whatsapp_notifications') AS whatsapp, to_regclass('public.email_notifications') AS email, to_regclass('public.whatsapp_attempts') AS whatsapp_attempts, to_regclass('public.email_attempts') AS email_attempts`);
+    expect(rows.rows[0]).toEqual({ shared: "notifications", whatsapp: null, email: null, whatsapp_attempts: null, email_attempts: null });
+  });
   it("sends the committed request appointment only, once across concurrent request and worker dispatch", async () => {
     await enabledService().bookPatient(credentials.other, { ...input(`${date}T09:20:00Z`), whatsappConsent: true });
     const report = vi.fn();
@@ -1430,7 +1433,7 @@ describe("WhatsApp Phase 1", () => {
     expect(first.status).toBe(200); const { receipt } = await first.json();
     expect(send).toHaveBeenCalledTimes(1); expect(report).not.toHaveBeenCalled();
     const selected = (await jobs()).find((j) => j.appointmentId === receipt.id)!;
-    expect(selected).toMatchObject({ status: "accepted", attempts: 1, apiMessageId: "wamid.request" });
+    expect(selected).toMatchObject({ status: "accepted", attempts: 1, providerReference: "wamid.request" });
     expect((await jobs()).find((j) => j.appointmentId !== receipt.id)).toMatchObject({ status: "pending", attempts: 0 });
     await Promise.all([handler(httpRequest("bookings", "patient", value)), handler(httpRequest("bookings", "patient", value)), createWhatsAppDelivery(database.db, { send }, clock, report).sendForAppointment(receipt.id)]);
     expect(send).toHaveBeenCalledTimes(1);
@@ -1451,11 +1454,10 @@ describe("WhatsApp Phase 1", () => {
       expect(send).toHaveBeenCalledTimes(1);
     } finally { release(); }
     expect((await first).status).toBe(200);
-    expect((await attempts())[0]).toMatchObject({ status: "accepted", number: 1 });
   });
   it("returns success after an accepted send even when result persistence fails", async () => {
     await database.db.execute(sql`CREATE FUNCTION reject_whatsapp_result() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.status = 'accepted' THEN RAISE EXCEPTION 'private result failure'; END IF; RETURN NEW; END $$`);
-    await database.db.execute(sql`CREATE TRIGGER reject_whatsapp_result BEFORE UPDATE ON whatsapp_notifications FOR EACH ROW EXECUTE FUNCTION reject_whatsapp_result()`);
+    await database.db.execute(sql`CREATE TRIGGER reject_whatsapp_result BEFORE UPDATE ON notifications FOR EACH ROW EXECUTE FUNCTION reject_whatsapp_result()`);
     const send = vi.fn(async (): Promise<SendResult> => ({ status: "accepted", apiMessageId: "wamid.unpersisted" })), report = vi.fn();
     const after = createPostBookingWhatsApp(() => database.db, directEnv, () => ({ send }), report, clock);
     const handler = createPatientBookingHandler(enabledService, () => baseURL, after), value = { ...input(), whatsappConsent: true };
@@ -1468,7 +1470,7 @@ describe("WhatsApp Phase 1", () => {
       expect((await handler(httpRequest("bookings", "patient", value))).status).toBe(200);
       expect(send).toHaveBeenCalledTimes(1);
     } finally {
-      await database.db.execute(sql`DROP TRIGGER reject_whatsapp_result ON whatsapp_notifications`);
+      await database.db.execute(sql`DROP TRIGGER reject_whatsapp_result ON notifications`);
       await database.db.execute(sql`DROP FUNCTION reject_whatsapp_result()`);
     }
   });
@@ -1514,21 +1516,20 @@ describe("WhatsApp Phase 1", () => {
       expect.objectContaining({ consented: false, recordedAt: now, withdrawn: false }),
     ]));
     expect(await jobs()).toHaveLength(1);
-    await expect(database.db.insert(whatsappNotifications).values({ appointmentId: results[0].id })).rejects.toThrow();
-    expect(await attempts()).toHaveLength(0);
+    await expect(database.db.insert(whatsappNotifications).values({ channel: "whatsapp", appointmentId: results[0].id })).rejects.toThrow();
   });
   it.each([false, true])("rolls back jobs, consent and booking on failure (deferred=%s)", async (deferred) => {
     await database.db.execute(sql`CREATE FUNCTION reject_whatsapp_job() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic'; END $$`);
     await database.db.execute(sql.raw(deferred
-      ? "CREATE CONSTRAINT TRIGGER reject_whatsapp_job AFTER INSERT ON whatsapp_notifications DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_whatsapp_job()"
-      : "CREATE TRIGGER reject_whatsapp_job BEFORE INSERT ON whatsapp_notifications FOR EACH ROW EXECUTE FUNCTION reject_whatsapp_job()"));
+      ? "CREATE CONSTRAINT TRIGGER reject_whatsapp_job AFTER INSERT ON notifications DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_whatsapp_job()"
+      : "CREATE TRIGGER reject_whatsapp_job BEFORE INSERT ON notifications FOR EACH ROW EXECUTE FUNCTION reject_whatsapp_job()"));
     const value = { ...input(), whatsappConsent: true };
     try {
       await expect(enabledService().bookPatient(credentials.patient, value)).rejects.toThrow();
       expect(await counts()).toEqual([0, 0, 0, 0]);
       expect(await jobs()).toHaveLength(0); expect(await database.db.select().from(whatsappConsents)).toHaveLength(0);
     } finally {
-      await database.db.execute(sql`DROP TRIGGER reject_whatsapp_job ON whatsapp_notifications`);
+      await database.db.execute(sql`DROP TRIGGER reject_whatsapp_job ON notifications`);
       await database.db.execute(sql`DROP FUNCTION reject_whatsapp_job()`);
     }
     await enabledService().bookPatient(credentials.patient, value);
@@ -1548,8 +1549,7 @@ describe("WhatsApp Phase 1", () => {
     });
     await Promise.all([createWhatsAppDelivery(database.db, { send }, clock).runOnce(), createWhatsAppDelivery(database.db, { send }, clock).runOnce()]);
     expect(send).toHaveBeenCalledTimes(1);
-    expect((await jobs())[0]).toMatchObject({ status: "accepted", attempts: 1, apiMessageId: "wamid.synthetic", errorCode: null });
-    expect((await attempts())[0]).toMatchObject({ status: "accepted", number: 1, apiMessageId: "wamid.synthetic", finishedAt: now });
+    expect((await jobs())[0]).toMatchObject({ status: "accepted", attempts: 1, providerReference: "wamid.synthetic", sentAt: now, errorCode: null });
     expect(await createWhatsAppDelivery(database.db, { send }, clock).runOnce()).toBe(false);
   });
   it("withdraws only owned consent, preserves timestamps on retry and suppresses queued work", async () => {
@@ -1590,7 +1590,7 @@ describe("WhatsApp Phase 1", () => {
       expect(await worker.runOnce()).toBe(false);
       now = new Date(now.getTime() + i * 60_000);
     }
-    expect(send).toHaveBeenCalledTimes(3); expect(await attempts()).toHaveLength(3);
+    expect(send).toHaveBeenCalledTimes(3);
   });
   it("records uncertain outcomes and never retries them automatically", async () => {
     await enabledService().bookPatient(credentials.patient, { ...input(), whatsappConsent: true });
@@ -1599,7 +1599,6 @@ describe("WhatsApp Phase 1", () => {
     await worker.runOnce(); expect(await worker.runOnce()).toBe(false);
     expect(send).toHaveBeenCalledTimes(1);
     expect((await jobs())[0]).toMatchObject({ status: "uncertain", errorCode: "SENDER_INTERRUPTED" });
-    expect(JSON.stringify(await attempts())).not.toContain("private access token");
   });
   it("reconciles a late accepted result from the same interrupted attempt without resending", async () => {
     await enabledService().bookPatient(credentials.patient, { ...input(), whatsappConsent: true });
@@ -1613,8 +1612,7 @@ describe("WhatsApp Phase 1", () => {
     });
     await createWhatsAppDelivery(database.db, { send }, clock).runOnce();
     expect(send).toHaveBeenCalledTimes(1);
-    expect((await jobs())[0]).toMatchObject({ status: "accepted", attempts: 1, apiMessageId: "wamid.late" });
-    expect((await attempts())[0]).toMatchObject({ status: "accepted", apiMessageId: "wamid.late" });
+    expect((await jobs())[0]).toMatchObject({ status: "accepted", attempts: 1, providerReference: "wamid.late" });
   });
   it("preserves pre-integration receipt replay without adding consent or notifications", async () => {
     const value = input(), original = await service.bookPatient(credentials.patient, value);
@@ -1624,13 +1622,10 @@ describe("WhatsApp Phase 1", () => {
   });
   it("marks interrupted sends uncertain after restart without resending", async () => {
     await enabledService().bookPatient(credentials.patient, { ...input(), whatsappConsent: true });
-    const [job] = await jobs();
     await database.db.update(whatsappNotifications).set({ status: "sending", attempts: 1, updatedAt: new Date(now.getTime() - 60_001) });
-    await database.db.insert(whatsappAttempts).values({ notificationId: job.id, number: 1, status: "sending", startedAt: new Date(now.getTime() - 60_001) });
     const send = vi.fn(); await createWhatsAppDelivery(database.db, { send }, clock).runOnce();
     expect(send).not.toHaveBeenCalled();
     expect((await jobs())[0]).toMatchObject({ status: "uncertain", errorCode: "DELIVERY_INTERRUPTED" });
-    expect((await attempts())[0]).toMatchObject({ status: "uncertain", errorCode: "DELIVERY_INTERRUPTED" });
   });
 });
 
@@ -1934,7 +1929,7 @@ describe("Resend appointment email outbox", () => {
       const delivery = createEmailDelivery(database.db, emailSender, protection, baseURL, { EMAIL_DELIEVERY_ON: "true" }, clock, vi.fn());
       expect(await delivery.sendForAppointmentEvent(confirmed.id, "booking_created")).toBe(true);
       [confirmation] = await database.db.select().from(emailNotifications).where(eq(emailNotifications.appointmentId, confirmed.id));
-      expect(confirmation).toMatchObject({ status: "accepted", providerMessageId: "email_confirmation_test", attempts: 1 });
+      expect(confirmation).toMatchObject({ status: "accepted", providerReference: "email_confirmation_test", attempts: 1 });
 
       const clinicVisit = await booking.bookForClinic(credentials.admin, clinicInput(`${date}T09:20:00Z`));
       const doctor = createDoctorAppointmentsService(database.db, identity.access, () => protection, clock, emailCancellationEvents);
@@ -1946,9 +1941,11 @@ describe("Resend appointment email outbox", () => {
       const [failed] = await database.db.select().from(emailNotifications).where(eq(emailNotifications.id, cancellation.id));
       expect(failed).toMatchObject({ status: "failed", errorCode: "RESEND_REJECTED", attempts: 1 });
       expect((await database.db.select().from(appointments).where(eq(appointments.id, clinicVisit.id)))[0]).toMatchObject({ status: "cancelled", cancellationReason: "Doctor unavailable" });
-      await expect(doctor.retryEmailNotice(credentials.staff, clinicVisit.id, "appointment_cancelled")).resolves.toEqual({ status: "pending" });
+      await expect(doctor.retryNotification(credentials.staff, clinicVisit.id, "appointment_cancelled", "email")).resolves.toEqual({ status: "pending", appointmentId: clinicVisit.id, event: "appointment_cancelled", channel: "email" });
       const [retried] = await database.db.select().from(emailNotifications).where(eq(emailNotifications.id, cancellation.id));
       expect(retried).toMatchObject({ status: "pending", attempts: 1 });
+      await database.db.update(emailNotifications).set({ status: "uncertain" }).where(eq(emailNotifications.id, cancellation.id));
+      await expect(doctor.retryNotification(credentials.staff, clinicVisit.id, "appointment_cancelled", "email")).rejects.toMatchObject({ code: "NOTIFICATION_RETRY_UNAVAILABLE" });
     } finally {
       if (previous === undefined) delete process.env.EMAIL_DELIEVERY_ON;
       else process.env.EMAIL_DELIEVERY_ON = previous;

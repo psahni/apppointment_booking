@@ -11,7 +11,7 @@ import { emailDeliveryEnabled } from "./email-provider";
 export const emailBookingEvents: BookingEvents = {
   async created(tx, event) {
     if (!emailDeliveryEnabled()) return;
-    await tx.insert(emailNotifications).values({ appointmentId: event.appointmentId, event: "booking_created", availableAt: event.at, updatedAt: event.at });
+    await tx.insert(emailNotifications).values({ channel: "email", appointmentId: event.appointmentId, event: "booking_created", availableAt: event.at, updatedAt: event.at });
   },
 };
 
@@ -32,7 +32,7 @@ export const emailCancellationEvents: BookingCancellationEvents = {
         occupied.filter((row) => row.startsAt < bounds.end && row.endsAt > bounds.start), event.at)
         .filter((slot) => slot.availability === "available").map((slot) => slot.label);
     }
-    await tx.insert(emailNotifications).values({ appointmentId: event.appointmentId, event: "appointment_cancelled",
+    await tx.insert(emailNotifications).values({ channel: "email", appointmentId: event.appointmentId, event: "appointment_cancelled",
       availableAt: event.at, updatedAt: event.at, sameDaySlots });
   },
 };

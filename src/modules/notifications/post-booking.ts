@@ -3,7 +3,7 @@ import type { ApplicationDatabase } from "@/db/connection";
 import type { BookingReceipt } from "@/modules/booking/models";
 import { createWhatsAppDelivery } from "./delivery";
 import { logWhatsAppFailure, type WhatsAppFailureLogger } from "./logging";
-import { createMetaWhatsApp, readWhatsAppConfig, isWhatsAppWorkerEnabled, type MetaConfig, type WhatsAppSender } from "./meta";
+import { createMetaWhatsApp, readWhatsAppConfig, type MetaConfig, type WhatsAppSender } from "./meta";
 
 export const REQUEST_SEND_TIMEOUT_MS = 3_000;
 export function createPostBookingWhatsApp(
@@ -15,11 +15,10 @@ export function createPostBookingWhatsApp(
 ) {
   return async (receipt: BookingReceipt): Promise<void> => {
     try {
-      if (isWhatsAppWorkerEnabled(source)) return;
       const config = readWhatsAppConfig(source);
       if (!config) return;
       // Process only this committed appointment, never drain other patients' jobs.
-      await createWhatsAppDelivery(getDatabase(), getSender(config), clock, report).sendForAppointment(receipt.id);
+      await createWhatsAppDelivery(getDatabase(), getSender(config), clock, report).sendForAppointmentEvent(receipt.id, "booking_created");
     } catch {
       // Includes misconfiguration and result-persistence failures after COMMIT.
       // A possibly accepted send is not retried automatically; its saved claim
