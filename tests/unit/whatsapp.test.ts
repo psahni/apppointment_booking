@@ -2,7 +2,7 @@ import { createPostBookingWhatsApp } from "@/modules/notifications/post-booking"
 import { createPatientBookingHandler } from "@/modules/booking/hosted-http";
 import type { BookingReceipt } from "@/modules/booking/models";
 import { describe, expect, it, vi } from "vitest";
-import { createMetaWhatsApp, readWhatsAppConfig, isWhatsAppWorkerEnabled } from "@/modules/notifications/meta";
+import { createMetaWhatsApp, readWhatsAppConfig } from "@/modules/notifications/meta";
 
 const env = { WHATSAPP_ENABLED: "true", WHATSAPP_ACCESS_TOKEN: "private-test-token", WHATSAPP_API_VERSION: "v23.0", WHATSAPP_TEST_PHONE_NUMBER_ID: "123456", WHATSAPP_TEST_RECIPIENT: "+919876543210", WHATSAPP_TEMPLATE_NAME: "hello_world", WHATSAPP_TEMPLATE_LANGUAGE: "en_US" };
 const visit = { startsAt: new Date("2026-11-14T09:00:00Z"), timezone: "Asia/Kolkata" };
@@ -11,6 +11,8 @@ describe("Meta test adapter", () => {
     expect(readWhatsAppConfig({})).toBeNull();
     expect(readWhatsAppConfig({ ...env, WHATSAPP_ENABLED: "false" })).toBeNull();
     expect(() => readWhatsAppConfig({ ...env, NODE_ENV: "production" })).toThrow(/test-only/);
+    expect(readWhatsAppConfig({ ...env, NODE_ENV: "production", VERCEL_ENV: "preview" })).not.toBeNull();
+    expect(() => readWhatsAppConfig({ ...env, NODE_ENV: "production", VERCEL_ENV: "production" })).toThrow(/test-only/);
     expect(() => readWhatsAppConfig({ ...env, WHATSAPP_ENABLED: "yes" })).toThrow(/test-only/);
     for (const field of ["WHATSAPP_ACCESS_TOKEN", "WHATSAPP_API_VERSION", "WHATSAPP_TEST_PHONE_NUMBER_ID", "WHATSAPP_TEST_RECIPIENT", "WHATSAPP_TEMPLATE_NAME"]) {
       expect(() => readWhatsAppConfig({ ...env, [field]: "private invalid value" })).toThrow("Invalid WhatsApp test configuration. See .env.example.");
@@ -51,26 +53,20 @@ describe("Meta test adapter", () => {
 });
 
 
-describe("WhatsApp delivery mode", () => {
+describe("WhatsApp post-response delivery", () => {
   const receipt: BookingReceipt = { id: "00000000-0000-4000-8000-000000000001", status: "confirmed", startsAt: "2026-11-14T09:00:00Z", endsAt: "2026-11-14T09:20:00Z", timezone: "UTC", durationMinutes: 20, bufferBeforeMinutes: 0, bufferAfterMinutes: 0 };
-  it("defaults to worker mode and validates explicit flags", () => {
-    expect(isWhatsAppWorkerEnabled({})).toBe(true);
-    expect(isWhatsAppWorkerEnabled({ WHATSAPP_USE_WORKER: "true" })).toBe(true);
-    expect(isWhatsAppWorkerEnabled({ WHATSAPP_USE_WORKER: "false" })).toBe(false);
-    expect(() => isWhatsAppWorkerEnabled({ WHATSAPP_USE_WORKER: "ON" })).toThrow("WHATSAPP_USE_WORKER must be true or false.");
-  });
-  it("skips database and Meta in worker mode or when disabled", async () => {
+  it("skips database and Meta when the channel is disabled", async () => {
     const db = vi.fn(), sender = vi.fn(), report = vi.fn();
-    for (const source of [{ ...env }, { WHATSAPP_USE_WORKER: "false", WHATSAPP_ENABLED: "false" }]) {
-      await createPostBookingWhatsApp(db, source, sender, report)(receipt);
-    }
+    await createPostBookingWhatsApp(db, { WHATSAPP_ENABLED: "false" }, sender, report)(receipt);
     expect(db).not.toHaveBeenCalled(); expect(sender).not.toHaveBeenCalled(); expect(report).not.toHaveBeenCalled();
   });
   it("logs configuration failures safely without rejecting the successful booking", async () => {
-    const db = vi.fn(), sender = vi.fn(), report = vi.fn();
-    await expect(createPostBookingWhatsApp(db, { ...env, WHATSAPP_USE_WORKER: "false", WHATSAPP_API_VERSION: "private-invalid-token" }, sender, report)(receipt)).resolves.toBeUndefined();
-    expect(db).not.toHaveBeenCalled(); expect(sender).not.toHaveBeenCalled();
-    expect(report).toHaveBeenCalledWith({ appointmentId: receipt.id, status: "uncertain", code: "REQUEST_DELIVERY_FAILED" });
+    const where = vi.fn().mockResolvedValue(undefined), set = vi.fn(() => ({ where })), update = vi.fn(() => ({ set }));
+    const sender = vi.fn(), report = vi.fn();
+    await expect(createPostBookingWhatsApp(() => ({ update } as never), { ...env, WHATSAPP_API_VERSION: "private-invalid-token" }, sender, report)(receipt)).resolves.toBeUndefined();
+    expect(update).toHaveBeenCalled(); expect(set).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", errorCode: "WHATSAPP_CONFIGURATION_INVALID" }));
+    expect(sender).not.toHaveBeenCalled();
+    expect(report).toHaveBeenCalledWith({ appointmentId: receipt.id, status: "failed", code: "WHATSAPP_CONFIGURATION_INVALID" });
     expect(JSON.stringify(report.mock.calls)).not.toContain("private-invalid-token");
   });
   it("returns the committed receipt even when the post-confirmation callback throws", async () => {

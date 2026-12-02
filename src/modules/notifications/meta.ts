@@ -14,7 +14,10 @@ const configSchema = z.object({
 export type MetaConfig = z.infer<typeof configSchema>;
 export function readWhatsAppConfig(source: Record<string, string | undefined> = process.env): MetaConfig | null {
   if (source.WHATSAPP_ENABLED === undefined || source.WHATSAPP_ENABLED === "false") return null;
-  if (source.WHATSAPP_ENABLED !== "true" || source.NODE_ENV === "production" || process.env.NODE_ENV === "production") throw new Error("WhatsApp Phase 1 requires explicit test-only configuration.");
+  const isVercelPreview = source.VERCEL_ENV === "preview";
+  const isVercelProduction = source.VERCEL_ENV === "production";
+  const isProductionRuntime = source.NODE_ENV === "production" || process.env.NODE_ENV === "production";
+  if (source.WHATSAPP_ENABLED !== "true" || isVercelProduction || (isProductionRuntime && !isVercelPreview)) throw new Error("WhatsApp Phase 1 requires explicit test-only configuration.");
   const result = configSchema.safeParse(source);
   // Never include Zod input values or provider error bodies in diagnostics.
   if (!result.success) throw new Error("Invalid WhatsApp test configuration. See .env.example.");
@@ -22,12 +25,6 @@ export function readWhatsAppConfig(source: Record<string, string | undefined> = 
 }
 export type SendResult = { status: "accepted" | "failed" | "uncertain"; apiMessageId?: string; errorCode?: string; retryable?: boolean };
 export type WhatsAppSender = { send(visit: { startsAt: Date; timezone: string }, destination?: { to: string; event: "booking_created" | "appointment_cancelled"; cancellationReason?: string; sameDaySlots?: string[]; bookingUrl?: string }): Promise<SendResult> };
-
-export function isWhatsAppWorkerEnabled(source: Record<string, string | undefined> = process.env): boolean {
-  const flag = source.WHATSAPP_USE_WORKER ?? "true";
-  if (flag !== "true" && flag !== "false") throw new Error("WHATSAPP_USE_WORKER must be true or false.");
-  return flag === "true";
-}
 
 export function createMetaWhatsApp(config: MetaConfig, request: typeof fetch = fetch, timeoutMs = 15_000): WhatsAppSender {
   return { async send(visit) {
