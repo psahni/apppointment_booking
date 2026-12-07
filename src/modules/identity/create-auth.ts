@@ -6,13 +6,13 @@ import { emailOTP } from "better-auth/plugins/email-otp";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { and, eq } from "drizzle-orm";
 import type { ApplicationDatabase } from "@/db/connection";
-import { mapleDemoVerification, patientAuthTables, staffAuthTables, staffAccess, staffUser } from "@/db/schema/auth";
+import { staffAuthTables, staffAccess, staffUser } from "@/db/schema/auth";
 import type { AuthMailer } from "@/platform/mail";
 import { adminPinPlugin } from "./admin-pin-plugin";
 import { resolveTestAuthMode, TEST_LOGIN_CODE } from "./test-mode";
 import { createAccessChecks } from "./access";
 import { createPatientAccessChecks } from "./patient-access";
-import { isMapleDemoPatient, mapleDemoCode } from "./maple-demo";
+import { mapleDemoPatientAuthConfig } from "./maple-demo";
 
 type AuthConfiguration = {
   db: ApplicationDatabase;
@@ -47,21 +47,21 @@ export function createIdentity({ db, baseURL, patientSecret, staffSecret, mailer
     rateLimit: { enabled: true, window: 60, max: 10 },
   } satisfies BetterAuthOptions;
 
+  const patientDemo = mapleDemoPatientAuthConfig(patientDemoMode);
+
   const patient = betterAuth({
     ...shared,
     appName: "Nuvortiq Patient",
     secret: patientSecret,
     basePath: "/api/auth/patient",
-    database: drizzleAdapter(db, { provider: "pg", schema: patientDemoMode === "web"
-      ? { ...patientAuthTables, verification: mapleDemoVerification }
-      : patientAuthTables }),
+    database: drizzleAdapter(db, { provider: "pg", schema: patientDemo.schema }),
     advanced: { cookiePrefix: "nuvortiq-patient", useSecureCookies: baseURL.startsWith("https:") },
     emailAndPassword: { enabled: false },
     hooks: { before: createAuthMiddleware(async (ctx) => {
       const requesting = ctx.path === "/email-otp/send-verification-otp" && ctx.body?.type === "sign-in";
       if (!requesting && ctx.path !== "/sign-in/email-otp") return;
       const address = typeof ctx.body?.email === "string" ? ctx.body.email.trim().toLowerCase() : "";
-      if (patientDemoMode && !isMapleDemoPatient(address)) throw new APIError("FORBIDDEN", { message: "This account cannot sign in here." });
+      if (!patientDemo.isAllowedEmail(address)) throw new APIError("FORBIDDEN", { message: "This account cannot sign in here." });
       if (!requesting || !address) return;
       // Replace the previous code so a resend cannot leave stale attempt counters
       // in front of the new code. The auth router applies request limits first.
@@ -69,9 +69,7 @@ export function createIdentity({ db, baseURL, patientSecret, staffSecret, mailer
     }) },
     plugins: [emailOTP({
       ...codeOptions,
-      ...(patientDemoMode ? { generateOTP: () => mapleDemoCode } : {}),
-      // Demo sign-in is restricted to seeded patients. Other modes retain verified signup.
-      disableSignUp: !!patientDemoMode,
+      ...patientDemo.otpOverrides,
       async sendVerificationOTP({ email, otp, type }) {
         if (type !== "sign-in") throw new Error("Unsupported patient verification request.");
         if (!testing && !patientDemoMode) await mailer.sendPatientLoginCode({ email, code: otp });

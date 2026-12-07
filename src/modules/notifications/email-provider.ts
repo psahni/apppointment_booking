@@ -5,13 +5,15 @@ export type EmailSendResult = { status: "accepted" | "failed" | "uncertain" | "s
 export type EmailSender = { send(message: OutgoingEmail): Promise<EmailSendResult> };
 
 export function emailDeliveryEnabled(source: Record<string, string | undefined> = process.env) {
-  return source.EMAIL_DELIEVERY_ON === "true";
+  // Prefer EMAIL_DELIVERY_ON; honor legacy EMAIL_DELIEVERY_ON only when EMAIL_DELIVERY_ON is unset.
+  return source.EMAIL_DELIVERY_ON === "true" || (source.EMAIL_DELIVERY_ON === undefined && source.EMAIL_DELIEVERY_ON === "true");
 }
 
 export function appointmentEmailRecipient(recipient: string, source: Record<string, string | undefined> = process.env) {
+  const override = source.PREVIEW_EMAIL_OVERRIDE?.trim();
   const normalized = recipient.trim().toLowerCase();
-  return source.VERCEL_ENV === "preview" && normalized.endsWith("@mapleclinic.example")
-    ? "iamprashantsahni@gmail.com"
+  return source.VERCEL_ENV === "preview" && override && normalized.endsWith("@mapleclinic.example")
+    ? override
     : recipient;
 }
 

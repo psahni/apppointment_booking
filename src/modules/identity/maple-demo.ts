@@ -1,3 +1,5 @@
+import { mapleDemoVerification, patientAuthTables } from "@/db/schema/auth";
+
 const previewOrigin = "https://apppointment-booking-git-vercel-preview-nuvortiq.vercel.app";
 
 export const mapleDemoPatients = [
@@ -27,6 +29,18 @@ export function mapleDemoEnabled(source: Record<string, string | undefined> = pr
       host?.endsWith(".vercel.app") && origin === `https://${host}`);
 }
 
+export function getMapleDemoLoginConfig(source: Record<string, string | undefined> = process.env) {
+  return mapleDemoEnabled(source) ? { accounts: mapleDemoPatients, code: mapleDemoCode } : undefined;
+}
+
 export function isMapleDemoPatient(email: string) {
   return mapleDemoPatients.some((patient) => patient.email === email);
+}
+
+export function mapleDemoPatientAuthConfig(mode?: "web" | "whatsapp") {
+  return {
+    schema: mode === "web" ? { ...patientAuthTables, verification: mapleDemoVerification } : patientAuthTables,
+    isAllowedEmail: (email: string) => !mode || isMapleDemoPatient(email),
+    otpOverrides: mode ? { generateOTP: () => mapleDemoCode, disableSignUp: true } : { disableSignUp: false },
+  };
 }
