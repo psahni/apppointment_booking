@@ -280,8 +280,8 @@ describe("Resend appointment email outbox", () => {
     }
   });
   it("commits confirmation and staff cancellation jobs before mocked delivery and preserves cancellations on failure", async () => {
-    const previous = process.env.EMAIL_DELIEVERY_ON;
-    process.env.EMAIL_DELIEVERY_ON = "true";
+    const previous = process.env.EMAIL_DELIVERY_ON;
+    process.env.EMAIL_DELIVERY_ON = "true";
     try {
       const booking = createBookingService(ctx.database.db, { ...ctx.identity.access, requirePatientAccess: createPatientBookingAccess(ctx.identity.patient) }, ctx.protection, ctx.clock, emailBookingEvents);
       const confirmed = await booking.bookPatient(ctx.credentials.patient, input());
@@ -300,7 +300,7 @@ describe("Resend appointment email outbox", () => {
         expect(message.text).toContain("These times are not reserved");
         return { status: "failed" as const, errorCode: "RESEND_REJECTED" };
       }) };
-      const delivery = createEmailDelivery(ctx.database.db, emailSender, ctx.protection, baseURL, { EMAIL_DELIEVERY_ON: "true" }, ctx.clock, vi.fn());
+      const delivery = createEmailDelivery(ctx.database.db, emailSender, ctx.protection, baseURL, { EMAIL_DELIVERY_ON: "true" }, ctx.clock, vi.fn());
       expect(await delivery.sendForAppointmentEvent(confirmed.id, "booking_created")).toBe(true);
       [confirmation] = await ctx.database.db.select().from(notifications).where(eq(notifications.appointmentId, confirmed.id));
       expect(confirmation).toMatchObject({ status: "accepted", providerReference: "email_confirmation_test", attempts: 1 });
@@ -321,8 +321,8 @@ describe("Resend appointment email outbox", () => {
       await ctx.database.db.update(notifications).set({ status: "uncertain" }).where(eq(notifications.id, cancellation.id));
       await expect(doctor.retryNotification(ctx.credentials.staff, clinicVisit.id, "appointment_cancelled", "email")).rejects.toMatchObject({ code: "NOTIFICATION_RETRY_UNAVAILABLE" });
     } finally {
-      if (previous === undefined) delete process.env.EMAIL_DELIEVERY_ON;
-      else process.env.EMAIL_DELIEVERY_ON = previous;
+      if (previous === undefined) delete process.env.EMAIL_DELIVERY_ON;
+      else process.env.EMAIL_DELIVERY_ON = previous;
     }
   });
 });

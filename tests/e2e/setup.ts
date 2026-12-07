@@ -72,7 +72,7 @@ export default async function setup() {
       BOOKING_DATA_KEY: randomBytes(32).toString("base64"),
       NEXT_TELEMETRY_DISABLED: "1",
       // Never inherit live provider, SMTP, preview, or demo settings from the host environment.
-      EMAIL_DELIEVERY_ON: "false", RESEND_API_KEY: "", EMAIL_FROM: "", SMTP_HOST: "",
+      EMAIL_DELIVERY_ON: "false", EMAIL_DELIEVERY_ON: "false", PREVIEW_EMAIL_OVERRIDE: "", RESEND_API_KEY: "", EMAIL_FROM: "", SMTP_HOST: "",
       WHATSAPP_ENABLED: "false", WHATSAPP_CONVERSATION_ENABLED: "false",
       WHATSAPP_ACCESS_TOKEN: "", WHATSAPP_APP_SECRET: "", WHATSAPP_VERIFY_TOKEN: "",
       WHATSAPP_TEST_PHONE_NUMBER_ID: "", WHATSAPP_TEST_RECIPIENT: "", WHATSAPP_PHONE_NUMBER_ID: "",
