@@ -1,4 +1,4 @@
-import { createPostBookingWhatsApp } from "@/modules/notifications/post-booking";
+import { createPostBookingWhatsApp } from "@/modules/notifications/dispatch";
 import { createPatientBookingHandler } from "@/modules/booking/hosted-http";
 import type { BookingReceipt } from "@/modules/booking/models";
 import { describe, expect, it, vi } from "vitest";

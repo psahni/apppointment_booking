@@ -33,18 +33,6 @@ export const notifications = pgTable("notifications", {
   check("notification_status", sql`${t.status} in ('pending', 'sending', 'accepted', 'failed', 'uncertain', 'suppressed')`),
   check("notification_attempt_count", sql`${t.attempts} between 0 and 1000`)]);
 
-// Temporary source-compatible names keep channel consumers explicit while sharing one table.
-export const whatsappNotifications = notifications;
-export const emailNotifications = notifications;
-
-// Local-only preview jobs. No patient contacts or real delivery status are stored here.
-export const localBookingEmails = pgTable("local_booking_emails", {
-  appointmentId: uuid("appointment_id").primaryKey().references(() => appointments.id, { onDelete: "cascade" }),
-  subject: text("subject").notNull(),
-  body: text("body").notNull(),
-  loggedAt: timestamp("logged_at", { withTimezone: true }),
-});
-
 // Sender identifiers are keyed hashes; conversation contents are encrypted by the service.
 export const whatsappConversations = pgTable("whatsapp_conversations", {
   senderHash: text("sender_hash").primaryKey(),

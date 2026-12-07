@@ -3,7 +3,7 @@ import { and, asc, eq, gte, gt, inArray, lt, sql } from "drizzle-orm";
 import type { ApplicationDatabase } from "@/db/connection";
 import { staffAccess, staffSession } from "@/db/schema/auth";
 import { appointments, bookingAudit } from "@/db/schema/booking";
-import { emailNotifications } from "@/db/schema/notifications";
+import { notifications } from "@/db/schema/notifications";
 import { doctorProfile } from "@/db/schema/clinic";
 import { reservations } from "@/db/schema/scheduling";
 import { readClinicConfiguration } from "@/modules/clinic/repository";
@@ -31,9 +31,9 @@ export function createDoctorAppointmentsService(db: ApplicationDatabase, access:
       const now = clock(), date = requested ?? clinicDate(now, config.timezone), bounds = dayBounds(date, config.timezone);
       const rows = await tx.select().from(appointments).where(and(eq(appointments.doctorId, 1),
         gte(appointments.startsAt, bounds.start), lt(appointments.startsAt, bounds.end))).orderBy(asc(appointments.startsAt), asc(appointments.id));
-      const notices = rows.length ? await tx.select({ appointmentId: emailNotifications.appointmentId, channel: emailNotifications.channel, event: emailNotifications.event,
-        status: emailNotifications.status, attempts: emailNotifications.attempts, errorCode: emailNotifications.errorCode })
-        .from(emailNotifications).where(inArray(emailNotifications.appointmentId, rows.map((row) => row.id))) : [];
+      const notices = rows.length ? await tx.select({ appointmentId: notifications.appointmentId, channel: notifications.channel, event: notifications.event,
+        status: notifications.status, attempts: notifications.attempts, errorCode: notifications.errorCode })
+        .from(notifications).where(inArray(notifications.appointmentId, rows.map((row) => row.id))) : [];
       const noticesByAppointment = new Map<string, typeof notices>();
       for (const notice of notices) noticesByAppointment.set(notice.appointmentId, [...(noticesByAppointment.get(notice.appointmentId) ?? []), notice]);
       // Initialize the key only after authorization and only when contacts need reading.
@@ -107,10 +107,10 @@ export function createDoctorAppointmentsService(db: ApplicationDatabase, access:
     }
     if (!enabled) throw new BookingError(409, "NOTIFICATION_RETRY_UNAVAILABLE", "This notification channel is disabled or not configured.");
     return db.transaction(async (tx) => {
-      const [notice] = await tx.select().from(emailNotifications).where(and(eq(emailNotifications.channel, channel), eq(emailNotifications.appointmentId, appointmentId), eq(emailNotifications.event, event))).for("update");
+      const [notice] = await tx.select().from(notifications).where(and(eq(notifications.channel, channel), eq(notifications.appointmentId, appointmentId), eq(notifications.event, event))).for("update");
       if (!notice || !["pending", "failed"].includes(notice.status) || notice.attempts >= 3) throw new BookingError(409, "NOTIFICATION_RETRY_UNAVAILABLE", "Only pending notifications or definite failures below three attempts can be retried. Refresh the appointment list.");
       const now = clock();
-      await tx.update(emailNotifications).set({ status: "pending", availableAt: now, updatedAt: now, errorCode: null }).where(eq(emailNotifications.id, notice.id));
+      await tx.update(notifications).set({ status: "pending", availableAt: now, updatedAt: now, errorCode: null }).where(eq(notifications.id, notice.id));
       return { status: "pending" as const, appointmentId, event, channel };
     });
   }

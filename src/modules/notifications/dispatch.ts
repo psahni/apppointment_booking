@@ -1,0 +1,94 @@
+import "server-only";
+import { and, eq } from "drizzle-orm";
+import type { ApplicationDatabase } from "@/db/connection";
+import { appointments } from "@/db/schema/booking";
+import { notifications, type NotificationChannel } from "@/db/schema/notifications";
+import { createContactProtection } from "@/modules/booking/contact-protection";
+import type { BookingReceipt } from "@/modules/booking/models";
+import { createEmailDelivery, createWhatsAppDelivery } from "./delivery";
+import { createResendEmailSender, emailDeliveryEnabled } from "./email-provider";
+import { logWhatsAppFailure, type WhatsAppFailureLogger } from "./logging";
+import { createMetaWhatsApp, readWhatsAppConfig, type MetaConfig, type WhatsAppSender } from "./meta";
+import { createMetaCancellationSender, readConversationMetaConfig } from "./meta-conversation";
+
+export const REQUEST_SEND_TIMEOUT_MS = 3_000;
+
+export function createPostBookingWhatsApp(
+  getDatabase: () => ApplicationDatabase,
+  source: Record<string, string | undefined> = process.env,
+  getSender: (config: MetaConfig) => WhatsAppSender = (config) => createMetaWhatsApp(config, fetch, REQUEST_SEND_TIMEOUT_MS),
+  report: WhatsAppFailureLogger = logWhatsAppFailure,
+  clock = () => new Date(),
+) {
+  return async (receipt: Pick<BookingReceipt, "id">): Promise<void> => {
+    let config: MetaConfig | null;
+    try {
+      config = readWhatsAppConfig(source);
+    } catch {
+      // Configuration errors happen before a provider call, so staff can safely retry after fixing settings.
+      try {
+        await getDatabase().update(notifications)
+          .set({ status: "failed", errorCode: "WHATSAPP_CONFIGURATION_INVALID", updatedAt: clock() })
+          .where(and(eq(notifications.appointmentId, receipt.id), eq(notifications.channel, "whatsapp"), eq(notifications.status, "pending")));
+      } catch { /* Preserve the booking response even if failure state cannot be saved. */ }
+      report({ appointmentId: receipt.id, status: "failed", code: "WHATSAPP_CONFIGURATION_INVALID" });
+      return;
+    }
+    if (!config) return;
+    try {
+      await createWhatsAppDelivery(getDatabase(), getSender(config), clock, report).sendForAppointmentEvent(receipt.id, "booking_created");
+    } catch {
+      report({ appointmentId: receipt.id, status: "uncertain", code: "REQUEST_DELIVERY_FAILED" });
+    }
+  };
+}
+
+export function createPostNotificationDispatcher(
+  getDatabase: () => ApplicationDatabase,
+  source: Record<string, string | undefined> = process.env,
+  report: WhatsAppFailureLogger = logWhatsAppFailure,
+  clock = () => new Date(),
+) {
+  const bookingWhatsApp = createPostBookingWhatsApp(getDatabase, source, undefined, report, clock);
+
+  async function dispatchEmail(appointmentId: string, event: "booking_created" | "appointment_cancelled") {
+    if (!emailDeliveryEnabled(source)) return;
+    try {
+      const appUrl = source.APP_URL ?? "http://localhost:3000";
+      await createEmailDelivery(
+        getDatabase(),
+        createResendEmailSender(source),
+        createContactProtection(source.BOOKING_DATA_KEY),
+        appUrl,
+        source,
+        clock,
+      ).sendForAppointmentEvent(appointmentId, event);
+    } catch {
+      console.warn(`Appointment ${event} email remains unresolved after commit. appointment=${appointmentId} code=POST_RESPONSE_DELIVERY_FAILED`);
+    }
+  }
+
+  async function dispatchCancellationWhatsApp(appointmentId: string) {
+    try {
+      const config = readConversationMetaConfig(source);
+      if (!config) return;
+      const db = getDatabase();
+      const protection = createContactProtection(source.BOOKING_DATA_KEY);
+      const resolveRecipient = async (id: string) => {
+        const [appointment] = await db.select({ contactCiphertext: appointments.contactCiphertext })
+          .from(appointments).where(eq(appointments.id, id));
+        return appointment ? protection.decrypt(id, appointment.contactCiphertext).phone : null;
+      };
+      await createWhatsAppDelivery(db, createMetaCancellationSender(config, fetch, REQUEST_SEND_TIMEOUT_MS), clock, report, resolveRecipient)
+        .sendForAppointmentEvent(appointmentId, "appointment_cancelled");
+    } catch {
+      report({ appointmentId, status: "uncertain", code: "CANCELLATION_DELIVERY_FAILED" });
+    }
+  }
+
+  return async (notification: { appointmentId: string; event: "booking_created" | "appointment_cancelled"; channel: NotificationChannel }) => {
+    if (notification.channel === "email") return dispatchEmail(notification.appointmentId, notification.event);
+    if (notification.event === "appointment_cancelled") return dispatchCancellationWhatsApp(notification.appointmentId);
+    return bookingWhatsApp({ id: notification.appointmentId });
+  };
+}

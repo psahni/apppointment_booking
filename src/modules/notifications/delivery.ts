@@ -2,80 +2,305 @@ import "server-only";
 import { and, asc, eq, inArray, lte } from "drizzle-orm";
 import type { ApplicationDatabase } from "@/db/connection";
 import { appointments } from "@/db/schema/booking";
-import { whatsappConsents, whatsappNotifications } from "@/db/schema/notifications";
-import { logWhatsAppFailure, type WhatsAppFailureLogger } from "./logging";
-import type { SendResult, WhatsAppSender } from "./meta";
+import { notifications, whatsappConsents, type NotificationChannel } from "@/db/schema/notifications";
+import type { ContactProtection } from "@/modules/booking/contact-protection";
+import { readClinicConfiguration } from "@/modules/clinic/repository";
 import { clinicDate } from "@/modules/scheduling/engine";
+import { appointmentEmailRecipient, emailDeliveryEnabled, escapeEmailHtml, type EmailSender } from "./email-provider";
+import { logWhatsAppFailure, type WhatsAppFailureLogger } from "./logging";
+import type { WhatsAppSender } from "./meta";
 
-export function createWhatsAppDelivery(db: ApplicationDatabase, sender: WhatsAppSender, clock = () => new Date(), report: WhatsAppFailureLogger = logWhatsAppFailure, recipientForAppointment?: (appointmentId: string) => Promise<string | null>, appUrl = process.env.APP_URL) {
-  async function dispatch(appointmentId?: string, event?: "booking_created" | "appointment_cancelled"): Promise<boolean> {
-    const now = clock();
-    // A crashed process may have sent successfully. Never automatically resend its job.
-    await db.transaction(async (tx) => {
-      const stale = await tx.select().from(whatsappNotifications).where(and(eq(whatsappNotifications.channel, "whatsapp"), eq(whatsappNotifications.status, "sending"), lte(whatsappNotifications.updatedAt, new Date(now.getTime() - 60_000)), appointmentId ? eq(whatsappNotifications.appointmentId, appointmentId) : undefined)).for("update", { skipLocked: true });
-      for (const job of stale) {
-        await tx.update(whatsappNotifications).set({ status: "uncertain", errorCode: "DELIVERY_INTERRUPTED", updatedAt: now }).where(eq(whatsappNotifications.id, job.id));
-      }
-    });
-    const claimed = await db.transaction(async (tx) => {
-      const [job] = await tx.select().from(whatsappNotifications).where(and(eq(whatsappNotifications.channel, "whatsapp"), eq(whatsappNotifications.status, "pending"), lte(whatsappNotifications.availableAt, now), appointmentId ? eq(whatsappNotifications.appointmentId, appointmentId) : undefined, event ? eq(whatsappNotifications.event, event) : undefined)).orderBy(asc(whatsappNotifications.availableAt), asc(whatsappNotifications.id)).limit(1).for("update", { skipLocked: true });
-      if (!job) return null;
-      const [consent] = await tx.select().from(whatsappConsents).where(eq(whatsappConsents.appointmentId, job.appointmentId));
-      const [visit] = await tx.select({ startsAt: appointments.startsAt, timezone: appointments.timezone, status: appointments.status,
-        patientCancelledAt: appointments.patientCancelledAt, cancelledAt: appointments.cancelledAt, whatsappNumberVerified: appointments.whatsappNumberVerified,
-        cancellationReason: appointments.cancellationReason }).from(appointments).where(eq(appointments.id, job.appointmentId));
-      const isCurrent = job.event === "booking_created"
-        ? visit?.status === "confirmed" && visit.startsAt > now
-        : visit?.status === "cancelled" && (visit.patientCancelledAt !== null || visit.cancelledAt !== null) && visit.whatsappNumberVerified;
-      if (!consent?.consented || consent.withdrawn || !visit || !isCurrent) {
-        await tx.update(whatsappNotifications).set({ status: "suppressed", errorCode: "INACTIVE_CONSENT_OR_VISIT", updatedAt: now }).where(eq(whatsappNotifications.id, job.id));
-        return { suppressed: true as const };
-      }
-      const number = job.attempts + 1;
-      await tx.update(whatsappNotifications).set({ status: "sending", attempts: number, startedAt: now, updatedAt: now, errorCode: null }).where(eq(whatsappNotifications.id, job.id));
-      return { suppressed: false as const, job, visit, number };
-    });
-    if (!claimed) return false;
-    if (claimed.suppressed) return true;
-    // Recheck immediately before dispatch. Withdrawal cannot recall an in-flight request.
-    const [consent] = await db.select().from(whatsappConsents).where(eq(whatsappConsents.appointmentId, claimed.job.appointmentId));
-    let result: SendResult | { status: "suppressed"; errorCode: string };
-    if (!consent?.consented || consent.withdrawn) result = { status: "suppressed", errorCode: "CONSENT_WITHDRAWN" };
-    else if (claimed.job.event === "appointment_cancelled" && !recipientForAppointment) result = { status: "failed", errorCode: "RECIPIENT_UNAVAILABLE" };
-    else {
-      try {
-        const to = claimed.job.event === "appointment_cancelled" ? await recipientForAppointment!(claimed.job.appointmentId) : undefined;
-        result = claimed.job.event === "appointment_cancelled" && !to
-          ? { status: "failed", errorCode: "RECIPIENT_UNAVAILABLE" }
-          : await sender.send(claimed.visit, to ? {
-            to, event: claimed.job.event === "appointment_cancelled" ? "appointment_cancelled" : "booking_created",
-            cancellationReason: claimed.job.event === "appointment_cancelled"
-              ? claimed.visit.cancellationReason?.replace(/\s+/g, " ").trim() || "Cancelled at your request."
-              : undefined,
-            sameDaySlots: claimed.job.sameDaySlots ?? [],
-            bookingUrl: appUrl ? bookingUrlForDate(appUrl, claimed.visit.startsAt, claimed.visit.timezone) : undefined,
-          } : undefined);
-      }
-      catch { result = { status: "uncertain", errorCode: "SENDER_INTERRUPTED" }; }
+type NotificationEvent = "booking_created" | "appointment_cancelled";
+type NotificationRow = typeof notifications.$inferSelect;
+type Transaction = Parameters<Parameters<ApplicationDatabase["transaction"]>[0]>[0];
+type FailureReporter = (failure: { appointmentId: string; status: "failed" | "uncertain"; code: string }) => void;
+
+type DeliveryOutcome = {
+  status: "accepted" | "failed" | "uncertain" | "suppressed";
+  providerReference?: string;
+  errorCode?: string;
+  retryable?: boolean;
+};
+
+type PrepareResult<TPayload> =
+  | { ok: true; payload: TPayload }
+  | { ok: false; status: "suppressed" | "failed"; errorCode: string };
+
+async function dispatchNotification<TPayload>(
+  db: ApplicationDatabase,
+  options: {
+    channel: NotificationChannel;
+    appointmentId?: string;
+    event?: NotificationEvent;
+    clock: () => Date;
+    prepare: (tx: Transaction, job: NotificationRow, now: Date) => Promise<PrepareResult<TPayload>>;
+    send: (job: NotificationRow, payload: TPayload) => Promise<DeliveryOutcome>;
+    report: FailureReporter;
+    defaultErrorCode: string;
+  },
+): Promise<boolean> {
+  const { channel, appointmentId, event, clock, prepare, send, report, defaultErrorCode } = options;
+  const now = clock();
+
+  // An interrupted send may already have been accepted by the provider; never auto-resend it.
+  await db.transaction(async (tx) => {
+    const stale = await tx.select().from(notifications).where(and(
+      eq(notifications.channel, channel),
+      eq(notifications.status, "sending"),
+      lte(notifications.updatedAt, new Date(now.getTime() - 60_000)),
+      appointmentId ? eq(notifications.appointmentId, appointmentId) : undefined,
+    )).for("update", { skipLocked: true });
+    for (const job of stale) {
+      await tx.update(notifications)
+        .set({ status: "uncertain", errorCode: "DELIVERY_INTERRUPTED", updatedAt: now })
+        .where(eq(notifications.id, job.id));
     }
-    const finished = clock();
-    const retry = !appointmentId && result.status === "failed" && result.retryable && claimed.number < 3;
-    await db.transaction(async (tx) => {
-      // Late results from the same attempt can reconcile an interrupted job.
-      // Uncertain jobs are never reclaimed for another send.
-      await tx.update(whatsappNotifications).set({ status: retry ? "pending" : result.status,
-        providerReference: "apiMessageId" in result ? result.apiMessageId ?? null : null, sentAt: result.status === "accepted" ? finished : null, errorCode: result.errorCode ?? null,
-        updatedAt: finished, availableAt: new Date(finished.getTime() + 60_000 * claimed.number) })
-        .where(and(eq(whatsappNotifications.id, claimed.job.id), inArray(whatsappNotifications.status, ["sending", "uncertain"]), eq(whatsappNotifications.attempts, claimed.number)));
-    });
-    if (result.status === "failed" || result.status === "uncertain") report({ appointmentId: claimed.job.appointmentId, status: result.status, code: result.errorCode ?? "SEND_FAILED" });
-    return true;
+  });
+
+  const claimed = await db.transaction(async (tx) => {
+    const [job] = await tx.select().from(notifications).where(and(
+      eq(notifications.channel, channel),
+      eq(notifications.status, "pending"),
+      lte(notifications.availableAt, now),
+      appointmentId ? eq(notifications.appointmentId, appointmentId) : undefined,
+      event ? eq(notifications.event, event) : undefined,
+    )).orderBy(asc(notifications.availableAt), asc(notifications.id)).limit(1).for("update", { skipLocked: true });
+    if (!job) return null;
+
+    const prepared = await prepare(tx, job, now);
+    if (!prepared.ok) {
+      await tx.update(notifications)
+        .set({ status: prepared.status, errorCode: prepared.errorCode, updatedAt: now })
+        .where(eq(notifications.id, job.id));
+      return { skipped: true as const };
+    }
+
+    const attempt = job.attempts + 1;
+    await tx.update(notifications)
+      .set({ status: "sending", attempts: attempt, startedAt: now, updatedAt: now, errorCode: null })
+      .where(eq(notifications.id, job.id));
+    return { skipped: false as const, job, payload: prepared.payload, attempt };
+  });
+
+  if (!claimed) return false;
+  if (claimed.skipped) return true;
+
+  const result = await send(claimed.job, claimed.payload);
+  const finished = clock();
+  const retry = !appointmentId && result.status === "failed" && Boolean(result.retryable) && claimed.attempt < 3;
+
+  await db.transaction(async (tx) => {
+    // Late results from the same attempt can reconcile an interrupted job without reclaiming uncertain work.
+    await tx.update(notifications).set({
+      status: retry ? "pending" : result.status,
+      providerReference: result.providerReference ?? null,
+      sentAt: result.status === "accepted" ? finished : null,
+      errorCode: result.errorCode ?? null,
+      updatedAt: finished,
+      availableAt: new Date(finished.getTime() + 60_000 * claimed.attempt),
+    }).where(and(
+      eq(notifications.id, claimed.job.id),
+      inArray(notifications.status, ["sending", "uncertain"]),
+      eq(notifications.attempts, claimed.attempt),
+    ));
+  });
+
+  if (result.status === "failed" || result.status === "uncertain") {
+    report({ appointmentId: claimed.job.appointmentId, status: result.status, code: result.errorCode ?? defaultErrorCode });
   }
-  return { runOnce: (event?: "booking_created" | "appointment_cancelled") => dispatch(undefined, event), sendForAppointment: (appointmentId: string) => dispatch(appointmentId), sendForAppointmentEvent: (appointmentId: string, event: "booking_created" | "appointment_cancelled") => dispatch(appointmentId, event) };
+  return true;
+}
+
+export function createWhatsAppDelivery(
+  db: ApplicationDatabase,
+  sender: WhatsAppSender,
+  clock = () => new Date(),
+  report: WhatsAppFailureLogger = logWhatsAppFailure,
+  recipientForAppointment?: (appointmentId: string) => Promise<string | null>,
+  appUrl = process.env.APP_URL,
+) {
+  async function dispatch(appointmentId?: string, event?: NotificationEvent): Promise<boolean> {
+    return dispatchNotification(db, {
+      channel: "whatsapp",
+      appointmentId,
+      event,
+      clock,
+      report,
+      defaultErrorCode: "SEND_FAILED",
+      async prepare(tx, job, now) {
+        const [consent] = await tx.select().from(whatsappConsents).where(eq(whatsappConsents.appointmentId, job.appointmentId));
+        const [visit] = await tx.select({
+          startsAt: appointments.startsAt,
+          timezone: appointments.timezone,
+          status: appointments.status,
+          patientCancelledAt: appointments.patientCancelledAt,
+          cancelledAt: appointments.cancelledAt,
+          whatsappNumberVerified: appointments.whatsappNumberVerified,
+          cancellationReason: appointments.cancellationReason,
+        }).from(appointments).where(eq(appointments.id, job.appointmentId));
+        const isCurrent = job.event === "booking_created"
+          ? visit?.status === "confirmed" && visit.startsAt > now
+          : visit?.status === "cancelled" && (visit.patientCancelledAt !== null || visit.cancelledAt !== null) && visit.whatsappNumberVerified;
+        if (!consent?.consented || consent.withdrawn || !visit || !isCurrent) {
+          return { ok: false, status: "suppressed", errorCode: "INACTIVE_CONSENT_OR_VISIT" };
+        }
+        return { ok: true, payload: visit };
+      },
+      async send(job, visit) {
+        // Recheck immediately before dispatch; withdrawal cannot recall an in-flight request.
+        const [consent] = await db.select().from(whatsappConsents).where(eq(whatsappConsents.appointmentId, job.appointmentId));
+        if (!consent?.consented || consent.withdrawn) {
+          return { status: "suppressed", errorCode: "CONSENT_WITHDRAWN" };
+        }
+        if (job.event === "appointment_cancelled" && !recipientForAppointment) {
+          return { status: "failed", errorCode: "RECIPIENT_UNAVAILABLE" };
+        }
+        try {
+          const to = job.event === "appointment_cancelled" ? await recipientForAppointment!(job.appointmentId) : undefined;
+          if (job.event === "appointment_cancelled" && !to) {
+            return { status: "failed", errorCode: "RECIPIENT_UNAVAILABLE" };
+          }
+          const result = await sender.send(visit, to ? {
+            to,
+            event: job.event === "appointment_cancelled" ? "appointment_cancelled" : "booking_created",
+            cancellationReason: job.event === "appointment_cancelled"
+              ? visit.cancellationReason?.replace(/\s+/g, " ").trim() || "Cancelled at your request."
+              : undefined,
+            sameDaySlots: job.sameDaySlots ?? [],
+            bookingUrl: appUrl ? bookingUrlForDate(appUrl, visit.startsAt, visit.timezone) : undefined,
+          } : undefined);
+          return {
+            status: result.status,
+            providerReference: result.apiMessageId,
+            errorCode: result.errorCode,
+            retryable: result.retryable,
+          };
+        } catch {
+          return { status: "uncertain", errorCode: "SENDER_INTERRUPTED" };
+        }
+      },
+    });
+  }
+
+  return {
+    runOnce: (event?: NotificationEvent) => dispatch(undefined, event),
+    sendForAppointment: (appointmentId: string) => dispatch(appointmentId),
+    sendForAppointmentEvent: (appointmentId: string, event: NotificationEvent) => dispatch(appointmentId, event),
+  };
+}
+
+const reportEmailFailure: FailureReporter = ({ appointmentId, status, code }) => {
+  console.warn(`Appointment email could not be sent or confirmed; appointment state is unchanged. appointment=${appointmentId} status=${status} code=${code}`);
+};
+
+export function createEmailDelivery(
+  db: ApplicationDatabase,
+  sender: EmailSender,
+  protection: ContactProtection,
+  appUrl = process.env.APP_URL ?? "http://localhost:3000",
+  source: Record<string, string | undefined> = process.env,
+  clock = () => new Date(),
+  report: FailureReporter = reportEmailFailure,
+) {
+  async function dispatch(appointmentId?: string, event?: NotificationEvent): Promise<boolean> {
+    if (!emailDeliveryEnabled(source)) return false;
+    return dispatchNotification(db, {
+      channel: "email",
+      appointmentId,
+      event,
+      clock,
+      report,
+      defaultErrorCode: "EMAIL_SEND_FAILED",
+      async prepare(tx, job, now) {
+        const [visit] = await tx.select({
+          id: appointments.id,
+          contactCiphertext: appointments.contactCiphertext,
+          startsAt: appointments.startsAt,
+          endsAt: appointments.endsAt,
+          timezone: appointments.timezone,
+          durationMinutes: appointments.durationMinutes,
+          status: appointments.status,
+          cancelledAt: appointments.cancelledAt,
+          cancelledByStaffId: appointments.cancelledByStaffId,
+          cancellationReason: appointments.cancellationReason,
+        }).from(appointments).where(eq(appointments.id, job.appointmentId)).for("update");
+        const isCurrent = job.event === "booking_created"
+          ? visit?.status === "confirmed" && visit.startsAt > now
+          : visit?.status === "cancelled" && visit.cancelledByStaffId !== null && visit.cancelledAt !== null;
+        if (!visit || !isCurrent) {
+          return { ok: false, status: "suppressed", errorCode: "APPOINTMENT_NO_LONGER_CURRENT" };
+        }
+        const config = await readClinicConfiguration(tx);
+        if (!config) {
+          return { ok: false, status: "failed", errorCode: "CLINIC_CONFIGURATION_UNAVAILABLE" };
+        }
+        return { ok: true, payload: { visit, config } };
+      },
+      async send(job, { visit, config }) {
+        try {
+          const contact = protection.decrypt(visit.id, visit.contactCiphertext);
+          const message = appointmentEmail(job.event, visit, job.sameDaySlots ?? [], config, appUrl);
+          const result = await sender.send({
+            ...message,
+            to: appointmentEmailRecipient(contact.email, source),
+            idempotencyKey: `appointment-${job.event}-${visit.id}`,
+          });
+          return {
+            status: result.status,
+            providerReference: result.providerMessageId,
+            errorCode: result.errorCode,
+            retryable: result.retryable,
+          };
+        } catch {
+          return { status: "uncertain", errorCode: "EMAIL_DISPATCH_INTERRUPTED" };
+        }
+      },
+    });
+  }
+
+  return {
+    runOnce: (event?: NotificationEvent) => dispatch(undefined, event),
+    sendForAppointmentEvent: (id: string, event: NotificationEvent) => dispatch(id, event),
+  };
 }
 
 function bookingUrlForDate(appUrl: string, startsAt: Date, timezone: string) {
   const url = new URL("/book", appUrl);
   url.searchParams.set("date", clinicDate(startsAt, timezone));
   return url.toString();
+}
+
+function appointmentEmail(
+  event: NotificationEvent,
+  visit: { id: string; startsAt: Date; timezone: string; durationMinutes: number; cancellationReason: string | null },
+  sameDaySlots: string[],
+  clinic: { clinicName: string; doctorName: string; email: string; phone: string },
+  appUrl: string,
+) {
+  const date = new Intl.DateTimeFormat("en-GB", { timeZone: visit.timezone, dateStyle: "full", timeStyle: "short" }).format(visit.startsAt);
+  const link = bookingUrlForDate(appUrl, visit.startsAt, visit.timezone);
+  const contact = clinic.email ? ` at ${clinic.email}` : "";
+  const phone = clinic.phone ? ` or ${clinic.phone}` : "";
+  const lines = event === "booking_created"
+    ? [
+      `Your appointment with ${clinic.doctorName} at ${clinic.clinicName} is confirmed.`,
+      `Date and time: ${date} (${visit.timezone})`,
+      `Duration: ${visit.durationMinutes} minutes.`,
+      `Booking reference: ${visit.id}.`,
+      `For help, contact the clinic${contact}${phone}.`,
+    ]
+    : [
+      `Your appointment with ${clinic.doctorName} at ${clinic.clinicName} has been cancelled.`,
+      `Cancelled appointment: ${date} (${visit.timezone})`,
+      `Reason: ${visit.cancellationReason?.replace(/\s+/g, " ").trim() || "The clinic needs to change this appointment."}`,
+      sameDaySlots.length
+        ? `Available times on the same day: ${sameDaySlots.join(", ")}. These times are not reserved; choose a slot on the booking page: ${link}`
+        : `There are no available times on the same day. Check other dates on the booking page: ${link}`,
+      `For help, contact the clinic${contact}${phone}.`,
+    ];
+  return {
+    subject: event === "booking_created" ? `Appointment confirmed — ${clinic.clinicName}` : `Appointment cancelled — ${clinic.clinicName}`,
+    text: `Hello,\n\n${lines.join("\n\n")}\n\nThank you,\n${clinic.clinicName}`,
+    html: `<p>Hello,</p>${lines.map((line) => `<p>${escapeEmailHtml(line)}</p>`).join("")}<p>Thank you,<br>${escapeEmailHtml(clinic.clinicName)}</p>`,
+  };
 }
