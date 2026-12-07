@@ -2,6 +2,7 @@ import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import type { SendResult, WhatsAppSender } from "./meta";
+import { metaErrorSchema, postMetaMessage, sendMetaTemplateMessage } from "./meta-client";
 
 const configSchema = z.object({
   WHATSAPP_ACCESS_TOKEN: z.string().min(1).refine((value) => !/\s/.test(value)),
@@ -35,68 +36,74 @@ export type ConversationMessage =
 
 export type ConversationSender = { send(to: string, message: ConversationMessage): Promise<void> };
 
-const providerErrorSchema = z.object({
-  error: z.object({ code: z.int().nonnegative(), error_subcode: z.int().nonnegative().optional() }),
-});
-
 export class MetaConversationSendError extends Error {
   constructor(readonly httpStatus: number, readonly providerCode?: number, readonly providerSubcode?: number) {
     super(httpStatus === 429 ? "META_RATE_LIMIT" : httpStatus >= 500 ? "META_TEMPORARY_FAILURE" : "META_REJECTED_MESSAGE");
   }
 }
 
+function conversationMetaClient(config: ConversationMetaConfig) {
+  return {
+    apiVersion: config.WHATSAPP_API_VERSION,
+    phoneNumberId: config.WHATSAPP_PHONE_NUMBER_ID,
+    accessToken: config.WHATSAPP_ACCESS_TOKEN,
+  };
+}
+
 export function createMetaConversationSender(config: ConversationMetaConfig, request: typeof fetch = fetch, timeoutMs = 8_000): ConversationSender {
-  return { async send(to, message) {
-    const interactive = message.type === "buttons" ? {
-      type: "button", body: { text: message.body }, action: { buttons: message.buttons.slice(0, 3).map((button) => ({ type: "reply", reply: button })) },
-    } : message.type === "list" ? {
-      type: "list", body: { text: message.body }, action: { button: message.button, sections: [{ title: message.section, rows: message.rows.slice(0, 10) }] },
-    } : undefined;
-    const payload = message.type === "text"
-      ? { messaging_product: "whatsapp", to: to.replace(/^\+/, ""), type: "text", text: { body: message.body } }
-      : { messaging_product: "whatsapp", to: to.replace(/^\+/, ""), type: "interactive", interactive };
-    const response = await request(`https://graph.facebook.com/${config.WHATSAPP_API_VERSION}/${config.WHATSAPP_PHONE_NUMBER_ID}/messages`, {
-      method: "POST", redirect: "error", signal: AbortSignal.timeout(timeoutMs),
-      headers: { Authorization: `Bearer ${config.WHATSAPP_ACCESS_TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify(payload),
-    });
-    if (!response.ok) {
-      const rejected = providerErrorSchema.safeParse(await response.json().catch(() => null));
-      const providerError = rejected.success ? rejected.data.error : undefined;
-      throw new MetaConversationSendError(response.status, providerError?.code, providerError?.error_subcode);
-    }
-  } };
+  const client = conversationMetaClient(config);
+  return {
+    async send(to, message) {
+      const interactive = message.type === "buttons" ? {
+        type: "button", body: { text: message.body }, action: { buttons: message.buttons.slice(0, 3).map((button) => ({ type: "reply", reply: button })) },
+      } : message.type === "list" ? {
+        type: "list", body: { text: message.body }, action: { button: message.button, sections: [{ title: message.section, rows: message.rows.slice(0, 10) }] },
+      } : undefined;
+      const payload = message.type === "text"
+        ? { messaging_product: "whatsapp", to: to.replace(/^\+/, ""), type: "text", text: { body: message.body } }
+        : { messaging_product: "whatsapp", to: to.replace(/^\+/, ""), type: "interactive", interactive };
+      const { response, data } = await postMetaMessage(client, payload, request, timeoutMs);
+      if (!response.ok) {
+        const rejected = metaErrorSchema.safeParse(data);
+        const providerError = rejected.success ? rejected.data.error : undefined;
+        throw new MetaConversationSendError(response.status, providerError?.code, providerError?.error_subcode);
+      }
+    },
+  };
 }
 
 export function createMetaCancellationSender(config: ConversationMetaConfig, request: typeof fetch = fetch, timeoutMs = 8_000): WhatsAppSender {
-  return { async send(visit, destination): Promise<SendResult> {
-    if (!destination || destination.event !== "appointment_cancelled") return { status: "failed", errorCode: "UNSUPPORTED_NOTIFICATION_EVENT" };
-    const when = new Intl.DateTimeFormat("en-GB", { timeZone: visit.timezone, dateStyle: "medium", timeStyle: "short" }).format(visit.startsAt);
-    try {
-      const response = await request(`https://graph.facebook.com/${config.WHATSAPP_API_VERSION}/${config.WHATSAPP_PHONE_NUMBER_ID}/messages`, {
-        method: "POST", redirect: "error", signal: AbortSignal.timeout(timeoutMs),
-        headers: { Authorization: `Bearer ${config.WHATSAPP_ACCESS_TOKEN}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ messaging_product: "whatsapp", to: destination.to.replace(/^\+/, ""), type: "template", template: {
-          name: config.WHATSAPP_CANCELLATION_TEMPLATE_NAME, language: { code: config.WHATSAPP_CANCELLATION_TEMPLATE_LANGUAGE },
-          components: [{ type: "body", parameters: [
-            { type: "text", text: when }, { type: "text", text: visit.timezone },
-            { type: "text", text: destination.cancellationReason ?? "Cancelled at your request." },
-            { type: "text", text: destination.sameDaySlots?.length ? destination.sameDaySlots.join(", ") : "No same-day slots are available." },
-            { type: "text", text: destination.bookingUrl ?? "Open the clinic booking page to choose another date." },
-          ] }],
-        } }),
-      });
-      const data: unknown = await response.json().catch(() => null);
-      if (response.ok) {
-        const parsed = z.object({ messages: z.array(z.object({ id: z.string().min(1).max(512) })).min(1) }).safeParse(data);
-        return parsed.success ? { status: "accepted", apiMessageId: parsed.data.messages[0].id } : { status: "uncertain", errorCode: "INVALID_RESPONSE" };
-      }
-      const parsed = providerErrorSchema.safeParse(data);
-      const errorCode = parsed.success ? `META_${parsed.data.error.code}` : `HTTP_${response.status}`;
-      return response.status >= 400 && response.status < 500
-        ? { status: "failed", errorCode, retryable: response.status === 429 }
-        : { status: "uncertain", errorCode };
-    } catch { return { status: "uncertain", errorCode: "NETWORK_OR_TIMEOUT" }; }
-  } };
+  const client = conversationMetaClient(config);
+  return {
+    async send(visit, destination): Promise<SendResult> {
+      if (!destination || destination.event !== "appointment_cancelled") return { status: "failed", errorCode: "UNSUPPORTED_NOTIFICATION_EVENT" };
+      const when = new Intl.DateTimeFormat("en-GB", { timeZone: visit.timezone, dateStyle: "medium", timeStyle: "short" }).format(visit.startsAt);
+      return sendMetaTemplateMessage(
+        client,
+        {
+          messaging_product: "whatsapp",
+          to: destination.to.replace(/^\+/, ""),
+          type: "template",
+          template: {
+            name: config.WHATSAPP_CANCELLATION_TEMPLATE_NAME,
+            language: { code: config.WHATSAPP_CANCELLATION_TEMPLATE_LANGUAGE },
+            components: [{
+              type: "body",
+              parameters: [
+                { type: "text", text: when },
+                { type: "text", text: visit.timezone },
+                { type: "text", text: destination.cancellationReason ?? "Cancelled at your request." },
+                { type: "text", text: destination.sameDaySlots?.length ? destination.sameDaySlots.join(", ") : "No same-day slots are available." },
+                { type: "text", text: destination.bookingUrl ?? "Open the clinic booking page to choose another date." },
+              ],
+            }],
+          },
+        },
+        request,
+        timeoutMs,
+      );
+    },
+  };
 }
 
 export const metaWebhookEnvelope = z.object({
