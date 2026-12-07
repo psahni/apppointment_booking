@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createResendEmailSender, emailDeliveryEnabled, escapeEmailHtml, readResendConfig } from "@/modules/notifications/email-provider";
+import { appointmentEmailRecipient, createResendEmailSender, emailDeliveryEnabled, escapeEmailHtml, readResendConfig } from "@/modules/notifications/email-provider";
 import { createResendAuthMailer } from "@/platform/resend-auth-mailer";
 
 describe("Resend email provider", () => {
@@ -11,6 +11,14 @@ describe("Resend email provider", () => {
     expect(emailDeliveryEnabled({ EMAIL_DELIEVERY_ON: "true" })).toBe(true);
     expect(readResendConfig({ RESEND_API_KEY: "re_test", EMAIL_FROM: "Clinic <clinic@example.test>" })).toEqual({ apiKey: "re_test", from: "Clinic <clinic@example.test>" });
     expect(readResendConfig({ RESEND_API_KEY: "re_test" })).toBeNull();
+  });
+
+  it("routes only demo appointment emails to the fixed inbox in Vercel Preview", () => {
+    expect(appointmentEmailRecipient("prashant@mapleclinic.example", { VERCEL_ENV: "preview" })).toBe("iamprashantsahni@gmail.com");
+    expect(appointmentEmailRecipient(" HELLO@MAPLECLINIC.EXAMPLE ", { VERCEL_ENV: "preview" })).toBe("iamprashantsahni@gmail.com");
+    expect(appointmentEmailRecipient("patient@example.test", { VERCEL_ENV: "preview" })).toBe("patient@example.test");
+    expect(appointmentEmailRecipient("prashant@mapleclinic.example", { VERCEL_ENV: "production" })).toBe("prashant@mapleclinic.example");
+    expect(appointmentEmailRecipient("prashant@mapleclinic.example", {})).toBe("prashant@mapleclinic.example");
   });
 
   it("sends through the Resend API with an idempotency key and returns only its message ID", async () => {

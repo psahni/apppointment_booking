@@ -1438,6 +1438,29 @@ describe("WhatsApp Phase 1", () => {
     await Promise.all([handler(httpRequest("bookings", "patient", value)), handler(httpRequest("bookings", "patient", value)), createWhatsAppDelivery(database.db, { send }, clock, report).sendForAppointment(receipt.id)]);
     expect(send).toHaveBeenCalledTimes(1);
   });
+  it("allows the fixed test sender in Vercel Preview production runtime", async () => {
+    const send = vi.fn(async (): Promise<SendResult> => ({ status: "accepted", apiMessageId: "wamid.preview" }));
+    const report = vi.fn();
+    const after = createPostBookingWhatsApp(() => database.db, { ...directEnv, NODE_ENV: "production", VERCEL_ENV: "preview" }, () => ({ send }), report, clock);
+    const handler = createPatientBookingHandler(enabledService, () => baseURL, after);
+    const response = await handler(httpRequest("bookings", "patient", { ...input(), whatsappConsent: true }));
+    const { receipt } = await response.json();
+    expect(response.status).toBe(200);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect((await jobs()).find((job) => job.appointmentId === receipt.id)).toMatchObject({ status: "accepted", providerReference: "wamid.preview" });
+    expect(report).not.toHaveBeenCalled();
+  });
+  it("records a blocked Vercel Production configuration as a safe definite failure", async () => {
+    const send = vi.fn(), report = vi.fn();
+    const after = createPostBookingWhatsApp(() => database.db, { ...directEnv, NODE_ENV: "production", VERCEL_ENV: "production" }, () => ({ send }), report, clock);
+    const handler = createPatientBookingHandler(enabledService, () => baseURL, after);
+    const response = await handler(httpRequest("bookings", "patient", { ...input(), whatsappConsent: true }));
+    const { receipt } = await response.json();
+    expect(response.status).toBe(200);
+    expect(send).not.toHaveBeenCalled();
+    expect((await jobs()).find((job) => job.appointmentId === receipt.id)).toMatchObject({ status: "failed", attempts: 0, errorCode: "WHATSAPP_CONFIGURATION_INVALID" });
+    expect(report).toHaveBeenCalledWith({ appointmentId: receipt.id, status: "failed", code: "WHATSAPP_CONFIGURATION_INVALID" });
+  });
   it("shares the active send claim across the request, its retry and a worker", async () => {
     let started!: () => void, release!: () => void;
     const sending = new Promise<void>((resolve) => { started = resolve; });
@@ -1905,6 +1928,24 @@ describe("staff cancellation of clinic-created appointments", () => {
 });
 
 describe("Resend appointment email outbox", () => {
+  it("returns a safe actionable error for invalid Preview WhatsApp settings", async () => {
+    const names = ["WHATSAPP_ENABLED", "WHATSAPP_ACCESS_TOKEN", "WHATSAPP_API_VERSION", "WHATSAPP_TEST_PHONE_NUMBER_ID", "WHATSAPP_TEST_RECIPIENT", "WHATSAPP_TEMPLATE_NAME", "WHATSAPP_TEMPLATE_LANGUAGE", "VERCEL_ENV", "NODE_ENV"] as const;
+    const previous = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+    Reflect.set(process.env, "WHATSAPP_ENABLED", "true");
+    Reflect.set(process.env, "VERCEL_ENV", "preview");
+    Reflect.set(process.env, "NODE_ENV", "production");
+    for (const name of names.slice(1, 7)) delete process.env[name];
+    try {
+      const doctor = createDoctorAppointmentsService(database.db, identity.access, () => protection, clock);
+      await expect(doctor.retryNotification(credentials.staff, randomUUID(), "booking_created", "whatsapp"))
+        .rejects.toMatchObject({ code: "NOTIFICATION_RETRY_UNAVAILABLE", message: expect.stringContaining("Check the Preview deployment and WHATSAPP_* settings") });
+    } finally {
+      for (const name of names) {
+        if (previous[name] === undefined) delete process.env[name];
+        else Reflect.set(process.env, name, previous[name]);
+      }
+    }
+  });
   it("commits confirmation and staff cancellation jobs before mocked delivery and preserves cancellations on failure", async () => {
     const previous = process.env.EMAIL_DELIEVERY_ON;
     process.env.EMAIL_DELIEVERY_ON = "true";

@@ -1,6 +1,8 @@
 import "server-only";
+import { and, eq } from "drizzle-orm";
 import type { ApplicationDatabase } from "@/db/connection";
 import type { BookingReceipt } from "@/modules/booking/models";
+import { notifications } from "@/db/schema/notifications";
 import { createWhatsAppDelivery } from "./delivery";
 import { logWhatsAppFailure, type WhatsAppFailureLogger } from "./logging";
 import { createMetaWhatsApp, readWhatsAppConfig, type MetaConfig, type WhatsAppSender } from "./meta";
@@ -14,9 +16,21 @@ export function createPostBookingWhatsApp(
   clock = () => new Date(),
 ) {
   return async (receipt: BookingReceipt): Promise<void> => {
+    let config: MetaConfig | null;
     try {
-      const config = readWhatsAppConfig(source);
-      if (!config) return;
+      config = readWhatsAppConfig(source);
+    } catch {
+      // Configuration errors happen before a provider call, so staff can safely retry
+      // this definite failure after correcting Preview settings.
+      try {
+        await getDatabase().update(notifications).set({ status: "failed", errorCode: "WHATSAPP_CONFIGURATION_INVALID", updatedAt: clock() })
+          .where(and(eq(notifications.appointmentId, receipt.id), eq(notifications.channel, "whatsapp"), eq(notifications.status, "pending")));
+      } catch { /* Preserve the booking response even if failure state cannot be saved. */ }
+      report({ appointmentId: receipt.id, status: "failed", code: "WHATSAPP_CONFIGURATION_INVALID" });
+      return;
+    }
+    if (!config) return;
+    try {
       // Process only this committed appointment, never drain other patients' jobs.
       await createWhatsAppDelivery(getDatabase(), getSender(config), clock, report).sendForAppointmentEvent(receipt.id, "booking_created");
     } catch {
