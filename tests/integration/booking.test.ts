@@ -1,8 +1,7 @@
-import { createPostBookingLocalEmail, localBookingEmailEnabled, localEmailBookingEvents } from "@/modules/notifications/local-booking-email";
-import { emailNotifications, localBookingEmails, whatsappConsents, whatsappNotifications, whatsappPatientLinks } from "@/db/schema/notifications";
-import { createPostBookingWhatsApp } from "@/modules/notifications/post-booking";
+import { notifications, whatsappConsents, whatsappPatientLinks } from "@/db/schema/notifications";
+import { createPostBookingWhatsApp } from "@/modules/notifications/dispatch";
 import type { SendResult } from "@/modules/notifications/meta";
-import { createWhatsAppDelivery } from "@/modules/notifications/delivery";
+import { createEmailDelivery, createWhatsAppDelivery } from "@/modules/notifications/delivery";
 import { createWhatsAppConversationService } from "@/modules/notifications/conversation-service";
 import { createSlotAvailabilityService } from "@/modules/scheduling/slots";
 import { createWhatsAppConsentHandler } from "@/modules/notifications/consent";
@@ -34,10 +33,7 @@ import { createDoctorAppointmentsService } from "@/modules/booking/doctor-appoin
 import { createDoctorAppointmentsHandler } from "@/modules/booking/doctor-http";
 import { createClinicBookingAvailability } from "@/modules/booking/clinic-booking";
 import { createClinicAvailabilityHandler, createClinicBookingHandler } from "@/modules/booking/clinic-booking-http";
-import { whatsappBookingEvents } from "@/modules/notifications/booking-events";
-import { whatsappCancellationEvents } from "@/modules/notifications/cancellation-events";
-import { emailBookingEvents, emailCancellationEvents } from "@/modules/notifications/email-events";
-import { createEmailDelivery } from "@/modules/notifications/email-delivery";
+import { emailBookingEvents, emailCancellationEvents, whatsappBookingEvents, whatsappCancellationEvents } from "@/modules/notifications/events";
 import type { EmailSender } from "@/modules/notifications/email-provider";
 import { unconfiguredMailer } from "@/platform/mail";
 
@@ -333,7 +329,7 @@ describe("WhatsApp conversational booking", () => {
     const [appointment] = await database.db.select().from(appointments).where(eq(appointments.source, "patient"));
     expect(protection.decrypt(appointment.id, appointment.contactCiphertext)).toMatchObject({ name: "Synthetic WhatsApp Patient", email, phone });
     expect(await database.db.select().from(whatsappConsents).where(eq(whatsappConsents.appointmentId, appointment.id))).toMatchObject([{ consented: true }]);
-    expect(await database.db.select().from(whatsappNotifications).where(eq(whatsappNotifications.appointmentId, appointment.id))).toHaveLength(0);
+    expect(await database.db.select().from(notifications).where(eq(notifications.appointmentId, appointment.id))).toHaveLength(0);
     const replyCount = send.mock.calls.length;
     expect(await flow.process(phone, confirmationId, "confirm_updates")).toBeNull();
     expect(send).toHaveBeenCalledTimes(replyCount + 1);
@@ -429,7 +425,7 @@ describe("WhatsApp conversational booking", () => {
     ]));
     const audits = await database.db.select().from(bookingAudit).where(and(eq(bookingAudit.appointmentId, second.id), eq(bookingAudit.action, "cancelled")));
     expect(audits).toMatchObject([{ actorKind: "patient", actorId: patientId }]);
-    expect(await database.db.select().from(whatsappNotifications).where(eq(whatsappNotifications.appointmentId, second.id))).toHaveLength(0);
+    expect(await database.db.select().from(notifications).where(eq(notifications.appointmentId, second.id))).toHaveLength(0);
   });
 
   it("rechecks stale identity and eligibility before cancelling in WhatsApp", async () => {
@@ -475,7 +471,7 @@ describe("WhatsApp conversational booking", () => {
     const cancel = createPatientCancellationService(database.db, identity.patientAccess, clock, whatsappCancellationEvents);
     await cancel.cancel(credentials.patient, { appointmentId: receipt.id });
     await cancel.cancel(credentials.patient, { appointmentId: receipt.id });
-    const [job] = await database.db.select().from(whatsappNotifications).where(and(eq(whatsappNotifications.appointmentId, receipt.id), eq(whatsappNotifications.event, "appointment_cancelled")));
+    const [job] = await database.db.select().from(notifications).where(and(eq(notifications.appointmentId, receipt.id), eq(notifications.event, "appointment_cancelled")));
     expect(job?.status).toBe("pending");
     const sender = { send: vi.fn(async (_visit: { startsAt: Date; timezone: string }, destination?: { to: string; event: "booking_created" | "appointment_cancelled"; cancellationReason?: string; sameDaySlots?: string[]; bookingUrl?: string }) => {
       expect(destination).toMatchObject({ to: "+919876543210", event: "appointment_cancelled", cancellationReason: "Cancelled at your request.", bookingUrl: "http://localhost:3000/book?date=2026-11-10" });
@@ -484,14 +480,14 @@ describe("WhatsApp conversational booking", () => {
     const delivery = createWhatsAppDelivery(database.db, sender, clock, vi.fn(), async () => "+919876543210", baseURL);
     expect(await delivery.sendForAppointmentEvent(receipt.id, "appointment_cancelled")).toBe(true);
     expect(sender.send).toHaveBeenCalledTimes(1);
-    const [sent] = await database.db.select().from(whatsappNotifications).where(eq(whatsappNotifications.id, job.id));
+    const [sent] = await database.db.select().from(notifications).where(eq(notifications.id, job.id));
     expect(sent).toMatchObject({ status: "accepted", providerReference: "wamid.synthetic", attempts: 1 });
 
     const other = await identity.patientAccess.requirePatientAccess(credentials.other);
     const second = await waBooking.bookForWhatsApp(other, { requestId: randomUUID(), startsAt: `${date}T09:20:00Z`, name: "Other WhatsApp Patient", phone: "+919876543211", whatsappConsent: true });
     const doctor = createDoctorAppointmentsService(database.db, identity.access, () => protection, clock, whatsappCancellationEvents);
     await doctor.cancel(credentials.admin, doctorInput(second.id));
-    const [clinicCancellation] = await database.db.select().from(whatsappNotifications).where(and(eq(whatsappNotifications.appointmentId, second.id), eq(whatsappNotifications.event, "appointment_cancelled")));
+    const [clinicCancellation] = await database.db.select().from(notifications).where(and(eq(notifications.appointmentId, second.id), eq(notifications.event, "appointment_cancelled")));
     expect(clinicCancellation?.status).toBe("pending");
     const dynamicSender = { send: vi.fn(async (_visit: { startsAt: Date; timezone: string }, destination?: { to: string; event: "booking_created" | "appointment_cancelled"; cancellationReason?: string; sameDaySlots?: string[]; bookingUrl?: string }) => {
       expect(destination).toMatchObject({ to: "+919876543211", event: "appointment_cancelled", cancellationReason: "Doctor unavailable", bookingUrl: "http://localhost:3000/book?date=2026-11-10" });
@@ -510,7 +506,7 @@ describe("WhatsApp conversational booking", () => {
     const receipt = await waBooking.bookForWhatsApp(principal, { requestId: randomUUID(), startsAt: `${date}T09:00:00Z`, name: "Synthetic WhatsApp Patient", phone: "+919876543210", whatsappConsent: true });
     const doctor = createDoctorAppointmentsService(database.db, identity.access, () => protection, clock, whatsappCancellationEvents);
     await doctor.cancel(credentials.admin, { ...doctorInput(receipt.id, true), rebookingInstruction: "Please choose another date." });
-    const [job] = await database.db.select().from(whatsappNotifications).where(and(eq(whatsappNotifications.appointmentId, receipt.id), eq(whatsappNotifications.event, "appointment_cancelled")));
+    const [job] = await database.db.select().from(notifications).where(and(eq(notifications.appointmentId, receipt.id), eq(notifications.event, "appointment_cancelled")));
     expect(job?.sameDaySlots).toEqual([]);
 
     const sender = { send: vi.fn(async (_visit: { startsAt: Date; timezone: string }, destination?: { to: string; event: "booking_created" | "appointment_cancelled"; cancellationReason?: string; sameDaySlots?: string[]; bookingUrl?: string }) => {
@@ -1413,7 +1409,7 @@ describe("patient appointment cancellation", () => {
 describe("WhatsApp Phase 1", () => {
   const enabledService = () => createBookingService(database.db, { ...identity.access, requirePatientAccess: createPatientBookingAccess(identity.patient) }, protection, clock, whatsappBookingEvents);
   const withdrawalHandler = () => createWhatsAppConsentHandler(database.db, identity.patientAccess, () => baseURL);
-  const jobs = () => database.db.select().from(whatsappNotifications);
+  const jobs = () => database.db.select().from(notifications);
   const directEnv = { WHATSAPP_ENABLED: "true", WHATSAPP_ACCESS_TOKEN: "synthetic-token", WHATSAPP_API_VERSION: "v25.0", WHATSAPP_TEST_PHONE_NUMBER_ID: "123456", WHATSAPP_TEST_RECIPIENT: "+919876543210", WHATSAPP_TEMPLATE_NAME: "hello_world", WHATSAPP_TEMPLATE_LANGUAGE: "en_US" };
   it("stores channel-specific notification state in the single shared table", async () => {
     const rows = await database.db.execute(sql`SELECT to_regclass('public.notifications') AS shared, to_regclass('public.whatsapp_notifications') AS whatsapp, to_regclass('public.email_notifications') AS email, to_regclass('public.whatsapp_attempts') AS whatsapp_attempts, to_regclass('public.email_attempts') AS email_attempts`);
@@ -1539,7 +1535,7 @@ describe("WhatsApp Phase 1", () => {
       expect.objectContaining({ consented: false, recordedAt: now, withdrawn: false }),
     ]));
     expect(await jobs()).toHaveLength(1);
-    await expect(database.db.insert(whatsappNotifications).values({ channel: "whatsapp", appointmentId: results[0].id })).rejects.toThrow();
+    await expect(database.db.insert(notifications).values({ channel: "whatsapp", appointmentId: results[0].id })).rejects.toThrow();
   });
   it.each([false, true])("rolls back jobs, consent and booking on failure (deferred=%s)", async (deferred) => {
     await database.db.execute(sql`CREATE FUNCTION reject_whatsapp_job() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic'; END $$`);
@@ -1645,7 +1641,7 @@ describe("WhatsApp Phase 1", () => {
   });
   it("marks interrupted sends uncertain after restart without resending", async () => {
     await enabledService().bookPatient(credentials.patient, { ...input(), whatsappConsent: true });
-    await database.db.update(whatsappNotifications).set({ status: "sending", attempts: 1, updatedAt: new Date(now.getTime() - 60_001) });
+    await database.db.update(notifications).set({ status: "sending", attempts: 1, updatedAt: new Date(now.getTime() - 60_001) });
     const send = vi.fn(); await createWhatsAppDelivery(database.db, { send }, clock).runOnce();
     expect(send).not.toHaveBeenCalled();
     expect((await jobs())[0]).toMatchObject({ status: "uncertain", errorCode: "DELIVERY_INTERRUPTED" });
@@ -1748,7 +1744,7 @@ describe("clinic booking endpoints and receptionist agenda", () => {
     expect(response.status).toBe(200);
     const { receipt } = await response.json();
     expect(await database.db.select().from(whatsappConsents).where(eq(whatsappConsents.appointmentId, receipt.id))).toMatchObject([{ consented: false }]);
-    expect(await database.db.select().from(whatsappNotifications).where(eq(whatsappNotifications.appointmentId, receipt.id))).toEqual([]);
+    expect(await database.db.select().from(notifications).where(eq(notifications.appointmentId, receipt.id))).toEqual([]);
   });
   it("returns setup/empty availability and redacts configuration failures", async () => {
     await schedule.saveOverride(credentials.admin, { date, mode: "closed" });
@@ -1761,86 +1757,6 @@ describe("clinic booking endpoints and receptionist agenda", () => {
   });
 });
 
-
-describe("local clinic booking email simulation", () => {
-  const source = { NODE_ENV: "test", APP_URL: baseURL };
-  const withEmail = (enabled = true) => createBookingService(database.db, { ...identity.access, requirePatientAccess: createPatientBookingAccess(identity.patient) }, protection, clock, localEmailBookingEvents(enabled));
-  it("logs only after commit, snapshots the template and deduplicates concurrent retries", async () => {
-    const integrated = withEmail(), value = clinicInput();
-    const receipt = await integrated.bookForClinic(credentials.staff, value);
-    const [job] = await database.db.select().from(localBookingEmails);
-    expect(job.loggedAt).toBeNull();
-    expect(job.body).toContain("Booking Test");
-    await database.db.update(clinicSettings).set({ name: "Changed clinic" });
-    const log = vi.fn((message: string) => {
-      expect(message).not.toContain(value.email);
-      expect(message).not.toContain(value.name);
-      expect(message).not.toContain(value.phone);
-    });
-    const deliver = createPostBookingLocalEmail(() => database.db, source, log);
-    await Promise.all([deliver(receipt), deliver(receipt)]);
-    const replay = await integrated.bookForClinic(credentials.staff, value);
-    expect(replay).toEqual(receipt);
-    await deliver(replay);
-    expect(log).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(log.mock.calls[0][0])).toMatchObject({ event: "booking_email_simulated", delivery: "simulated email sent — no real email sent", body: job.body });
-    expect((await database.db.select().from(localBookingEmails))[0].loggedAt).toBeInstanceOf(Date);
-  });
-  it("uses SMTP_HOST presence to disable simulation and reports deferred delivery safely", async () => {
-    const smtpSource = { ...source, SMTP_HOST: "smtp.example.test" };
-    const integrated = createBookingService(database.db, { ...identity.access, requirePatientAccess: createPatientBookingAccess(identity.patient) }, protection, clock, localEmailBookingEvents(localBookingEmailEnabled(smtpSource)));
-    const log = vi.fn(), warning = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const handler = createClinicBookingHandler(() => integrated, () => baseURL, createPostBookingLocalEmail(() => { throw new Error("must not connect"); }, smtpSource, log));
-      expect((await handler(httpRequest("bookings", "staff", clinicInput()))).status).toBe(200);
-      expect(await database.db.select().from(localBookingEmails)).toEqual([]);
-      expect(log).not.toHaveBeenCalled();
-      expect(warning).toHaveBeenCalledWith(expect.stringContaining("SMTP_DELIVERY_UNAVAILABLE"));
-      expect(warning.mock.calls.flat().join(" ")).not.toContain(smtpSource.SMTP_HOST);
-    } finally { warning.mockRestore(); }
-  });
-  it("does not queue for patients or disabled mode", async () => {
-    await withEmail().bookPatient(credentials.patient, input());
-    await withEmail(false).bookForClinic(credentials.staff, clinicInput(`${date}T09:20:00Z`));
-    expect(await database.db.select().from(localBookingEmails)).toEqual([]);
-    const log = vi.fn();
-    await createPostBookingLocalEmail(() => { throw new Error("must not connect"); }, {}, log)({ id: "unused" } as never);
-    expect(log).not.toHaveBeenCalled();
-  });
-  it("preserves the successful HTTP receipt on log failure and recovers with the same request", async () => {
-    const integrated = withEmail(), value = clinicInput(), warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const broken = createPostBookingLocalEmail(() => database.db, source, () => { throw new Error("private error"); });
-    try {
-      const response = await createClinicBookingHandler(() => integrated, () => baseURL, broken)(httpRequest("bookings", "staff", value));
-      expect(response.status).toBe(200);
-      const { receipt } = await response.json();
-      expect((await database.db.select().from(localBookingEmails))[0].loggedAt).toBeNull();
-      const log = vi.fn();
-      const retry = await createClinicBookingHandler(() => integrated, () => baseURL, createPostBookingLocalEmail(() => database.db, source, log))(httpRequest("bookings", "staff", value));
-      expect((await retry.json()).receipt).toEqual(receipt);
-      expect(log).toHaveBeenCalledTimes(1);
-      expect(await counts()).toEqual([1, 1, 1, 1]);
-      expect(warn).toHaveBeenCalledWith(expect.not.stringContaining("private error"));
-    } finally { warn.mockRestore(); }
-  });
-  it.each([false, true])("rolls back the email job with booking on immediate/deferred failure (%s)", async (deferred) => {
-    await database.db.execute(sql`CREATE FUNCTION reject_local_email() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic'; END $$`);
-    await database.db.execute(sql.raw(`CREATE ${deferred ? "CONSTRAINT" : ""} TRIGGER reject_local_email ${deferred ? "AFTER" : "BEFORE"} INSERT ON local_booking_emails ${deferred ? "DEFERRABLE INITIALLY DEFERRED" : ""} FOR EACH ROW EXECUTE FUNCTION reject_local_email()`));
-    const integrated = withEmail(), value = clinicInput(), log = vi.fn();
-    try {
-      const handler = createClinicBookingHandler(() => integrated, () => baseURL, createPostBookingLocalEmail(() => database.db, source, log));
-      expect((await handler(httpRequest("bookings", "staff", value))).status).toBe(503);
-      expect(await counts()).toEqual([0, 0, 0, 0]);
-      expect(await database.db.select().from(localBookingEmails)).toEqual([]);
-      expect(log).not.toHaveBeenCalled();
-    } finally {
-      await database.db.execute(sql`DROP TRIGGER reject_local_email ON local_booking_emails`);
-      await database.db.execute(sql`DROP FUNCTION reject_local_email()`);
-    }
-    await integrated.bookForClinic(credentials.staff, value);
-    expect(await database.db.select().from(localBookingEmails)).toHaveLength(1);
-  });
-});
 
 
 describe("staff cancellation of clinic-created appointments", () => {
@@ -1952,7 +1868,7 @@ describe("Resend appointment email outbox", () => {
     try {
       const booking = createBookingService(database.db, { ...identity.access, requirePatientAccess: createPatientBookingAccess(identity.patient) }, protection, clock, emailBookingEvents);
       const confirmed = await booking.bookPatient(credentials.patient, input());
-      let [confirmation] = await database.db.select().from(emailNotifications).where(eq(emailNotifications.appointmentId, confirmed.id));
+      let [confirmation] = await database.db.select().from(notifications).where(eq(notifications.appointmentId, confirmed.id));
       expect(confirmation).toMatchObject({ event: "booking_created", status: "pending" });
 
       const emailSender: EmailSender = { send: vi.fn(async (message) => {
@@ -1969,23 +1885,23 @@ describe("Resend appointment email outbox", () => {
       }) };
       const delivery = createEmailDelivery(database.db, emailSender, protection, baseURL, { EMAIL_DELIEVERY_ON: "true" }, clock, vi.fn());
       expect(await delivery.sendForAppointmentEvent(confirmed.id, "booking_created")).toBe(true);
-      [confirmation] = await database.db.select().from(emailNotifications).where(eq(emailNotifications.appointmentId, confirmed.id));
+      [confirmation] = await database.db.select().from(notifications).where(eq(notifications.appointmentId, confirmed.id));
       expect(confirmation).toMatchObject({ status: "accepted", providerReference: "email_confirmation_test", attempts: 1 });
 
       const clinicVisit = await booking.bookForClinic(credentials.admin, clinicInput(`${date}T09:20:00Z`));
       const doctor = createDoctorAppointmentsService(database.db, identity.access, () => protection, clock, emailCancellationEvents);
       await doctor.cancel(credentials.admin, doctorInput(clinicVisit.id));
-      const [cancellation] = await database.db.select().from(emailNotifications).where(and(eq(emailNotifications.appointmentId, clinicVisit.id), eq(emailNotifications.event, "appointment_cancelled")));
+      const [cancellation] = await database.db.select().from(notifications).where(and(eq(notifications.appointmentId, clinicVisit.id), eq(notifications.event, "appointment_cancelled")));
       expect(cancellation).toMatchObject({ event: "appointment_cancelled", status: "pending" });
       expect(cancellation.sameDaySlots).toContain("9:20 AM – 9:40 AM");
       expect(await delivery.sendForAppointmentEvent(clinicVisit.id, "appointment_cancelled")).toBe(true);
-      const [failed] = await database.db.select().from(emailNotifications).where(eq(emailNotifications.id, cancellation.id));
+      const [failed] = await database.db.select().from(notifications).where(eq(notifications.id, cancellation.id));
       expect(failed).toMatchObject({ status: "failed", errorCode: "RESEND_REJECTED", attempts: 1 });
       expect((await database.db.select().from(appointments).where(eq(appointments.id, clinicVisit.id)))[0]).toMatchObject({ status: "cancelled", cancellationReason: "Doctor unavailable" });
       await expect(doctor.retryNotification(credentials.staff, clinicVisit.id, "appointment_cancelled", "email")).resolves.toEqual({ status: "pending", appointmentId: clinicVisit.id, event: "appointment_cancelled", channel: "email" });
-      const [retried] = await database.db.select().from(emailNotifications).where(eq(emailNotifications.id, cancellation.id));
+      const [retried] = await database.db.select().from(notifications).where(eq(notifications.id, cancellation.id));
       expect(retried).toMatchObject({ status: "pending", attempts: 1 });
-      await database.db.update(emailNotifications).set({ status: "uncertain" }).where(eq(emailNotifications.id, cancellation.id));
+      await database.db.update(notifications).set({ status: "uncertain" }).where(eq(notifications.id, cancellation.id));
       await expect(doctor.retryNotification(credentials.staff, clinicVisit.id, "appointment_cancelled", "email")).rejects.toMatchObject({ code: "NOTIFICATION_RETRY_UNAVAILABLE" });
     } finally {
       if (previous === undefined) delete process.env.EMAIL_DELIEVERY_ON;

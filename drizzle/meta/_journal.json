@@ -127,6 +127,13 @@
       "when": 1796126400000,
       "tag": "0017_shared_notifications",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796644800000,
+      "tag": "0018_drop_local_booking_emails",
+      "breakpoints": true
     }
   ]
 }

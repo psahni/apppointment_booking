@@ -30,7 +30,7 @@ export function createClinicBookingHandler(getService: () => ReturnType<typeof c
       // Shared service resolves the clinic principal and commits before returning.
       const receipt = await getService().bookForClinic(request.headers, input);
       try { await afterConfirmation(receipt); }
-      catch { console.warn("Appointment confirmed; local email simulation pending (LOCAL_EMAIL_FAILED). Retry the same confirmation to recover."); }
+      catch { console.warn("Appointment confirmed; post-commit notification dispatch failed (POST_COMMIT_FAILURE)."); }
       return respond({ receipt });
     } catch (error) { return failure(error); }
   };
