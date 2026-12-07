@@ -1,0 +1,328 @@
+import { randomUUID } from "node:crypto";
+import { and, eq, sql } from "drizzle-orm";
+import { describe, expect, it, vi } from "vitest";
+import { appointments } from "@/db/schema/booking";
+import { notifications, whatsappConsents } from "@/db/schema/notifications";
+import { createPatientBookingAccess } from "@/modules/booking/access";
+import { createDoctorAppointmentsService } from "@/modules/booking/doctor-appointments";
+import { createPatientBookingHandler } from "@/modules/booking/hosted-http";
+import { createPatientAppointmentsService } from "@/modules/booking/patient-appointments";
+import { createBookingService } from "@/modules/booking/service";
+import { createWhatsAppConsentHandler } from "@/modules/notifications/consent";
+import { createEmailDelivery, createWhatsAppDelivery } from "@/modules/notifications/delivery";
+import { createPostBookingWhatsApp } from "@/modules/notifications/dispatch";
+import type { EmailSender } from "@/modules/notifications/email-provider";
+import { emailBookingEvents, emailCancellationEvents, whatsappBookingEvents } from "@/modules/notifications/events";
+import type { SendResult } from "@/modules/notifications/meta";
+import { adminEmail, baseURL, clinicInput, date, doctorInput, input, setupBookingIntegration } from "./booking-fixtures";
+
+const ctx = setupBookingIntegration("notifications_test");
+
+describe("WhatsApp Phase 1", () => {
+  const enabledService = () => createBookingService(ctx.database.db, { ...ctx.identity.access, requirePatientAccess: createPatientBookingAccess(ctx.identity.patient) }, ctx.protection, ctx.clock, whatsappBookingEvents);
+  const withdrawalHandler = () => createWhatsAppConsentHandler(ctx.database.db, ctx.identity.patientAccess, () => baseURL);
+  const jobs = () => ctx.database.db.select().from(notifications);
+  const directEnv = { WHATSAPP_ENABLED: "true", WHATSAPP_ACCESS_TOKEN: "synthetic-token", WHATSAPP_API_VERSION: "v25.0", WHATSAPP_TEST_PHONE_NUMBER_ID: "123456", WHATSAPP_TEST_RECIPIENT: "+919876543210", WHATSAPP_TEMPLATE_NAME: "hello_world", WHATSAPP_TEMPLATE_LANGUAGE: "en_US" };
+  it("stores channel-specific notification state in the single shared table", async () => {
+    const rows = await ctx.database.db.execute(sql`SELECT to_regclass('public.notifications') AS shared, to_regclass('public.whatsapp_notifications') AS whatsapp, to_regclass('public.email_notifications') AS email, to_regclass('public.whatsapp_attempts') AS whatsapp_attempts, to_regclass('public.email_attempts') AS email_attempts`);
+    expect(rows.rows[0]).toEqual({ shared: "notifications", whatsapp: null, email: null, whatsapp_attempts: null, email_attempts: null });
+  });
+  it("sends the committed request appointment only, once across concurrent request and worker dispatch", async () => {
+    await enabledService().bookPatient(ctx.credentials.other, { ...input(`${date}T09:20:00Z`), whatsappConsent: true });
+    const report = vi.fn();
+    const send = vi.fn(async (): Promise<SendResult> => {
+      expect(await ctx.counts()).toEqual([2, 2, 2, 2]);
+      return { status: "accepted", apiMessageId: "wamid.request" };
+    });
+    const after = createPostBookingWhatsApp(() => ctx.database.db, directEnv, () => ({ send }), report, ctx.clock);
+    const handler = createPatientBookingHandler(enabledService, () => baseURL, after);
+    const value = { ...input(), whatsappConsent: true };
+    const first = await handler(ctx.httpRequest("bookings", "patient", value));
+    expect(first.status).toBe(200); const { receipt } = await first.json();
+    expect(send).toHaveBeenCalledTimes(1); expect(report).not.toHaveBeenCalled();
+    const selected = (await jobs()).find((j) => j.appointmentId === receipt.id)!;
+    expect(selected).toMatchObject({ status: "accepted", attempts: 1, providerReference: "wamid.request" });
+    expect((await jobs()).find((j) => j.appointmentId !== receipt.id)).toMatchObject({ status: "pending", attempts: 0 });
+    await Promise.all([handler(ctx.httpRequest("bookings", "patient", value)), handler(ctx.httpRequest("bookings", "patient", value)), createWhatsAppDelivery(ctx.database.db, { send }, ctx.clock, report).sendForAppointment(receipt.id)]);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+  it("allows the fixed test sender in Vercel Preview production runtime", async () => {
+    const send = vi.fn(async (): Promise<SendResult> => ({ status: "accepted", apiMessageId: "wamid.preview" }));
+    const report = vi.fn();
+    const after = createPostBookingWhatsApp(() => ctx.database.db, { ...directEnv, NODE_ENV: "production", VERCEL_ENV: "preview" }, () => ({ send }), report, ctx.clock);
+    const handler = createPatientBookingHandler(enabledService, () => baseURL, after);
+    const response = await handler(ctx.httpRequest("bookings", "patient", { ...input(), whatsappConsent: true }));
+    const { receipt } = await response.json();
+    expect(response.status).toBe(200);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect((await jobs()).find((job) => job.appointmentId === receipt.id)).toMatchObject({ status: "accepted", providerReference: "wamid.preview" });
+    expect(report).not.toHaveBeenCalled();
+  });
+  it("records a blocked Vercel Production configuration as a safe definite failure", async () => {
+    const send = vi.fn(), report = vi.fn();
+    const after = createPostBookingWhatsApp(() => ctx.database.db, { ...directEnv, NODE_ENV: "production", VERCEL_ENV: "production" }, () => ({ send }), report, ctx.clock);
+    const handler = createPatientBookingHandler(enabledService, () => baseURL, after);
+    const response = await handler(ctx.httpRequest("bookings", "patient", { ...input(), whatsappConsent: true }));
+    const { receipt } = await response.json();
+    expect(response.status).toBe(200);
+    expect(send).not.toHaveBeenCalled();
+    expect((await jobs()).find((job) => job.appointmentId === receipt.id)).toMatchObject({ status: "failed", attempts: 0, errorCode: "WHATSAPP_CONFIGURATION_INVALID" });
+    expect(report).toHaveBeenCalledWith({ appointmentId: receipt.id, status: "failed", code: "WHATSAPP_CONFIGURATION_INVALID" });
+  });
+  it("shares the active send claim across the request, its retry and a worker", async () => {
+    let started!: () => void, release!: () => void;
+    const sending = new Promise<void>((resolve) => { started = resolve; });
+    const finish = new Promise<void>((resolve) => { release = resolve; });
+    const send = vi.fn(async (): Promise<SendResult> => { started(); await finish; return { status: "accepted", apiMessageId: "wamid.concurrent" }; });
+    const report = vi.fn();
+    const after = createPostBookingWhatsApp(() => ctx.database.db, directEnv, () => ({ send }), report, ctx.clock);
+    const handler = createPatientBookingHandler(enabledService, () => baseURL, after), value = { ...input(), whatsappConsent: true };
+    const first = handler(ctx.httpRequest("bookings", "patient", value));
+    try {
+      await sending;
+      expect((await handler(ctx.httpRequest("bookings", "patient", value))).status).toBe(200);
+      expect(await createWhatsAppDelivery(ctx.database.db, { send }, ctx.clock, report).runOnce()).toBe(false);
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally { release(); }
+    expect((await first).status).toBe(200);
+  });
+  it("returns success after an accepted send even when result persistence fails", async () => {
+    await ctx.database.db.execute(sql`CREATE FUNCTION reject_whatsapp_result() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.status = 'accepted' THEN RAISE EXCEPTION 'private result failure'; END IF; RETURN NEW; END $$`);
+    await ctx.database.db.execute(sql`CREATE TRIGGER reject_whatsapp_result BEFORE UPDATE ON notifications FOR EACH ROW EXECUTE FUNCTION reject_whatsapp_result()`);
+    const send = vi.fn(async (): Promise<SendResult> => ({ status: "accepted", apiMessageId: "wamid.unpersisted" })), report = vi.fn();
+    const after = createPostBookingWhatsApp(() => ctx.database.db, directEnv, () => ({ send }), report, ctx.clock);
+    const handler = createPatientBookingHandler(enabledService, () => baseURL, after), value = { ...input(), whatsappConsent: true };
+    try {
+      const response = await handler(ctx.httpRequest("bookings", "patient", value));
+      expect(response.status).toBe(200); expect((await response.json()).receipt.status).toBe("confirmed");
+      expect((await jobs())[0]).toMatchObject({ status: "sending", attempts: 1 });
+      expect(report).toHaveBeenCalledWith(expect.objectContaining({ code: "REQUEST_DELIVERY_FAILED" }));
+      expect(JSON.stringify(report.mock.calls)).not.toContain("private result failure");
+      expect((await handler(ctx.httpRequest("bookings", "patient", value))).status).toBe(200);
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally {
+      await ctx.database.db.execute(sql`DROP TRIGGER reject_whatsapp_result ON notifications`);
+      await ctx.database.db.execute(sql`DROP FUNCTION reject_whatsapp_result()`);
+    }
+  });
+  it.each(["failed", "uncertain", "throw"])("keeps booking successful when direct delivery is %s", async (outcome) => {
+    const report = vi.fn();
+    const send = vi.fn(async (): Promise<SendResult> => {
+      if (outcome === "throw") throw new Error("private provider token");
+      return outcome === "failed" ? { status: "failed", errorCode: "META_130429", retryable: true } : { status: "uncertain", errorCode: "NETWORK_OR_TIMEOUT" };
+    });
+    const after = createPostBookingWhatsApp(() => ctx.database.db, directEnv, () => ({ send }), report, ctx.clock);
+    const handler = createPatientBookingHandler(enabledService, () => baseURL, after), value = { ...input(), whatsappConsent: true };
+    const response = await handler(ctx.httpRequest("bookings", "patient", value));
+    expect(response.status).toBe(200); expect((await response.json()).receipt.status).toBe("confirmed");
+    expect(await ctx.counts()).toEqual([1, 1, 1, 1]);
+    expect((await jobs())[0]).toMatchObject({ status: outcome === "failed" ? "failed" : "uncertain", attempts: 1 });
+    expect(report).toHaveBeenCalledWith(expect.objectContaining({ status: outcome === "failed" ? "failed" : "uncertain" }));
+    expect(JSON.stringify(report.mock.calls)).not.toContain("private provider token");
+    expect((await handler(ctx.httpRequest("bookings", "patient", value))).status).toBe(200);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+  it("preserves a booked receipt on notification database failure and skips failed/no-consent bookings", async () => {
+    const report = vi.fn(), send = vi.fn(async (): Promise<SendResult> => ({ status: "accepted", apiMessageId: "wamid.request" }));
+    const failedDb = createPostBookingWhatsApp(() => { throw new Error("private database secret"); }, directEnv, () => ({ send }), report, ctx.clock);
+    const handler = createPatientBookingHandler(enabledService, () => baseURL, failedDb);
+    const response = await handler(ctx.httpRequest("bookings", "patient", { ...input(), whatsappConsent: true }));
+    expect(response.status).toBe(200); expect((await response.json()).receipt.status).toBe("confirmed");
+    expect(report).toHaveBeenCalledWith(expect.objectContaining({ code: "REQUEST_DELIVERY_FAILED" }));
+    expect(send).not.toHaveBeenCalled(); expect(JSON.stringify(report.mock.calls)).not.toContain("private database secret");
+    const after = createPostBookingWhatsApp(() => ctx.database.db, directEnv, () => ({ send }), report, ctx.clock);
+    const directHandler = createPatientBookingHandler(enabledService, () => baseURL, after);
+    expect((await directHandler(ctx.httpRequest("bookings", "other", input(`${date}T09:20:00Z`)))).status).toBe(200);
+    expect((await directHandler(ctx.httpRequest("bookings", "other", { ...input(`${date}T22:00:00Z`), whatsappConsent: true }))).status).toBe(409);
+    expect(send).not.toHaveBeenCalled();
+  });
+  it("stores both consent choices, queues only opt-in and preserves consent on receipt replay", async () => {
+    const booking = enabledService(), value = { ...input(), whatsappConsent: true };
+    const results = await Promise.all([booking.bookPatient(ctx.credentials.patient, value), booking.bookPatient(ctx.credentials.patient, value)]);
+    expect(results[0]).toEqual(results[1]);
+    await expect(booking.bookPatient(ctx.credentials.patient, { ...value, whatsappConsent: false })).rejects.toMatchObject({ code: "REQUEST_KEY_CONFLICT" });
+    await booking.bookPatient(ctx.credentials.other, input(`${date}T09:20:00Z`));
+    expect(await ctx.database.db.select().from(whatsappConsents)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ appointmentId: results[0].id, consented: true, recordedAt: ctx.now, withdrawn: false, withdrawnAt: null }),
+      expect.objectContaining({ consented: false, recordedAt: ctx.now, withdrawn: false }),
+    ]));
+    expect(await jobs()).toHaveLength(1);
+    await expect(ctx.database.db.insert(notifications).values({ channel: "whatsapp", appointmentId: results[0].id })).rejects.toThrow();
+  });
+  it.each([false, true])("rolls back jobs, consent and booking on failure (deferred=%s)", async (deferred) => {
+    await ctx.database.db.execute(sql`CREATE FUNCTION reject_whatsapp_job() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic'; END $$`);
+    await ctx.database.db.execute(sql.raw(deferred
+      ? "CREATE CONSTRAINT TRIGGER reject_whatsapp_job AFTER INSERT ON notifications DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_whatsapp_job()"
+      : "CREATE TRIGGER reject_whatsapp_job BEFORE INSERT ON notifications FOR EACH ROW EXECUTE FUNCTION reject_whatsapp_job()"));
+    const value = { ...input(), whatsappConsent: true };
+    try {
+      await expect(enabledService().bookPatient(ctx.credentials.patient, value)).rejects.toThrow();
+      expect(await ctx.counts()).toEqual([0, 0, 0, 0]);
+      expect(await jobs()).toHaveLength(0); expect(await ctx.database.db.select().from(whatsappConsents)).toHaveLength(0);
+    } finally {
+      await ctx.database.db.execute(sql`DROP TRIGGER reject_whatsapp_job ON notifications`);
+      await ctx.database.db.execute(sql`DROP FUNCTION reject_whatsapp_job()`);
+    }
+    await enabledService().bookPatient(ctx.credentials.patient, value);
+    expect(await jobs()).toHaveLength(1);
+  });
+  it("rejects stale bookings without jobs and checks consent types", async () => {
+    await expect(enabledService().bookPatient(ctx.credentials.patient, { ...input("2026-11-10T22:00:00Z"), whatsappConsent: true })).rejects.toMatchObject({ code: "SLOT_UNAVAILABLE" });
+    await expect(enabledService().bookPatient(ctx.credentials.patient, { ...input(), whatsappConsent: "true" })).rejects.toThrow();
+    expect(await jobs()).toHaveLength(0);
+  });
+  it("sends only committed work once across workers and records API acceptance", async () => {
+    const receipt = await enabledService().bookPatient(ctx.credentials.patient, { ...input(), whatsappConsent: true });
+    const send = vi.fn(async () => {
+      // A separate pool connection sees the appointment only after COMMIT.
+      expect(await ctx.database.db.select().from(appointments).where(eq(appointments.id, receipt.id))).toHaveLength(1);
+      return { status: "accepted" as const, apiMessageId: "wamid.synthetic" };
+    });
+    await Promise.all([createWhatsAppDelivery(ctx.database.db, { send }, ctx.clock).runOnce(), createWhatsAppDelivery(ctx.database.db, { send }, ctx.clock).runOnce()]);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect((await jobs())[0]).toMatchObject({ status: "accepted", attempts: 1, providerReference: "wamid.synthetic", sentAt: ctx.now, errorCode: null });
+    expect(await createWhatsAppDelivery(ctx.database.db, { send }, ctx.clock).runOnce()).toBe(false);
+  });
+  it("withdraws only owned consent, preserves timestamps on retry and suppresses queued work", async () => {
+    const booking = enabledService(), value = { ...input(), whatsappConsent: true };
+    const receipt = await booking.bookPatient(ctx.credentials.patient, value);
+    const body = { appointmentId: receipt.id };
+    for (const role of ["anonymous", "admin", "other"]) expect((await withdrawalHandler()(ctx.httpRequest("whatsapp/withdraw", role, body))).status).toBe(role === "other" ? 404 : 401);
+    expect((await withdrawalHandler()(ctx.httpRequest("whatsapp/withdraw", "patient", body, "https://forged.test"))).status).toBe(403);
+    expect((await withdrawalHandler()(ctx.httpRequest("whatsapp/withdraw", "patient", { ...body, patientUserId: ctx.otherPatientId }))).status).toBe(400);
+    expect((await withdrawalHandler()(ctx.httpRequest("whatsapp/withdraw", "patient", { appointmentId: randomUUID() }))).status).toBe(404);
+    const response = await withdrawalHandler()(ctx.httpRequest("whatsapp/withdraw", "patient", body));
+    expect(response.status).toBe(200); expect(response.headers.get("cache-control")).toContain("no-store");
+    const [consent] = await ctx.database.db.select().from(whatsappConsents);
+    expect(consent.withdrawn).toBe(true); expect(consent.withdrawnAt).toBeInstanceOf(Date);
+    await withdrawalHandler()(ctx.httpRequest("whatsapp/withdraw", "patient", body));
+    expect((await ctx.database.db.select().from(whatsappConsents))[0]).toEqual(consent);
+    await booking.bookPatient(ctx.credentials.patient, value);
+    expect((await ctx.database.db.select().from(whatsappConsents))[0]).toEqual(consent);
+    expect((await createPatientAppointmentsService(ctx.database.db, ctx.identity.patientAccess).list(ctx.credentials.patient))[0].whatsappConsentActive).toBe(false);
+    const send = vi.fn(); await createWhatsAppDelivery(ctx.database.db, { send }, ctx.clock).runOnce();
+    expect(send).not.toHaveBeenCalled(); expect((await jobs())[0].status).toBe("suppressed");
+  });
+  it.each(["cancelled", "past", "withdrawn"])("suppresses %s notifications at dispatch", async (reason) => {
+    const receipt = await enabledService().bookPatient(ctx.credentials.patient, { ...input(), whatsappConsent: true });
+    if (reason === "cancelled") await ctx.cancellationService().cancel(ctx.credentials.patient, { appointmentId: receipt.id });
+    if (reason === "past") ctx.now = new Date(receipt.startsAt);
+    if (reason === "withdrawn") await ctx.database.db.update(whatsappConsents).set({ withdrawn: true, withdrawnAt: ctx.now });
+    const send = vi.fn(); await createWhatsAppDelivery(ctx.database.db, { send }, ctx.clock).runOnce();
+    expect(send).not.toHaveBeenCalled(); expect((await jobs())[0]).toMatchObject({ status: "suppressed", attempts: 0 });
+  });
+  it("bounds definite rate-limit retries and logs each attempt", async () => {
+    await enabledService().bookPatient(ctx.credentials.patient, { ...input(), whatsappConsent: true });
+    const send = vi.fn(async () => ({ status: "failed" as const, errorCode: "META_130429", retryable: true }));
+    const worker = createWhatsAppDelivery(ctx.database.db, { send }, ctx.clock);
+    for (let i = 1; i <= 3; i++) {
+      await worker.runOnce();
+      expect((await jobs())[0]).toMatchObject({ attempts: i, status: i < 3 ? "pending" : "failed" });
+      expect(await worker.runOnce()).toBe(false);
+      ctx.now = new Date(ctx.now.getTime() + i * 60_000);
+    }
+    expect(send).toHaveBeenCalledTimes(3);
+  });
+  it("records uncertain outcomes and never retries them automatically", async () => {
+    await enabledService().bookPatient(ctx.credentials.patient, { ...input(), whatsappConsent: true });
+    const send = vi.fn(async () => { throw new Error("private access token"); });
+    const worker = createWhatsAppDelivery(ctx.database.db, { send }, ctx.clock);
+    await worker.runOnce(); expect(await worker.runOnce()).toBe(false);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect((await jobs())[0]).toMatchObject({ status: "uncertain", errorCode: "SENDER_INTERRUPTED" });
+  });
+  it("reconciles a late accepted result from the same interrupted attempt without resending", async () => {
+    await enabledService().bookPatient(ctx.credentials.patient, { ...input(), whatsappConsent: true });
+    const send = vi.fn(async () => {
+      ctx.now = new Date(ctx.now.getTime() + 61_000);
+      const otherSend = vi.fn();
+      expect(await createWhatsAppDelivery(ctx.database.db, { send: otherSend }, ctx.clock).runOnce()).toBe(false);
+      expect(otherSend).not.toHaveBeenCalled();
+      expect((await jobs())[0].status).toBe("uncertain");
+      return { status: "accepted" as const, apiMessageId: "wamid.late" };
+    });
+    await createWhatsAppDelivery(ctx.database.db, { send }, ctx.clock).runOnce();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect((await jobs())[0]).toMatchObject({ status: "accepted", attempts: 1, providerReference: "wamid.late" });
+  });
+  it("preserves pre-integration receipt replay without adding consent or notifications", async () => {
+    const value = input(), original = await ctx.service.bookPatient(ctx.credentials.patient, value);
+    expect(await enabledService().bookPatient(ctx.credentials.patient, { ...value, whatsappConsent: false })).toEqual(original);
+    expect(await jobs()).toHaveLength(0);
+    expect(await ctx.database.db.select().from(whatsappConsents)).toHaveLength(0);
+  });
+  it("marks interrupted sends uncertain after restart without resending", async () => {
+    await enabledService().bookPatient(ctx.credentials.patient, { ...input(), whatsappConsent: true });
+    await ctx.database.db.update(notifications).set({ status: "sending", attempts: 1, updatedAt: new Date(ctx.now.getTime() - 60_001) });
+    const send = vi.fn(); await createWhatsAppDelivery(ctx.database.db, { send }, ctx.clock).runOnce();
+    expect(send).not.toHaveBeenCalled();
+    expect((await jobs())[0]).toMatchObject({ status: "uncertain", errorCode: "DELIVERY_INTERRUPTED" });
+  });
+});
+
+describe("Resend appointment email outbox", () => {
+  it("returns a safe actionable error for invalid Preview WhatsApp settings", async () => {
+    const names = ["WHATSAPP_ENABLED", "WHATSAPP_ACCESS_TOKEN", "WHATSAPP_API_VERSION", "WHATSAPP_TEST_PHONE_NUMBER_ID", "WHATSAPP_TEST_RECIPIENT", "WHATSAPP_TEMPLATE_NAME", "WHATSAPP_TEMPLATE_LANGUAGE", "VERCEL_ENV", "NODE_ENV"] as const;
+    const previous = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+    Reflect.set(process.env, "WHATSAPP_ENABLED", "true");
+    Reflect.set(process.env, "VERCEL_ENV", "preview");
+    Reflect.set(process.env, "NODE_ENV", "production");
+    for (const name of names.slice(1, 7)) delete process.env[name];
+    try {
+      const doctor = createDoctorAppointmentsService(ctx.database.db, ctx.identity.access, () => ctx.protection, ctx.clock);
+      await expect(doctor.retryNotification(ctx.credentials.staff, randomUUID(), "booking_created", "whatsapp"))
+        .rejects.toMatchObject({ code: "NOTIFICATION_RETRY_UNAVAILABLE", message: expect.stringContaining("Check the Preview deployment and WHATSAPP_* settings") });
+    } finally {
+      for (const name of names) {
+        if (previous[name] === undefined) delete process.env[name];
+        else Reflect.set(process.env, name, previous[name]);
+      }
+    }
+  });
+  it("commits confirmation and staff cancellation jobs before mocked delivery and preserves cancellations on failure", async () => {
+    const previous = process.env.EMAIL_DELIEVERY_ON;
+    process.env.EMAIL_DELIEVERY_ON = "true";
+    try {
+      const booking = createBookingService(ctx.database.db, { ...ctx.identity.access, requirePatientAccess: createPatientBookingAccess(ctx.identity.patient) }, ctx.protection, ctx.clock, emailBookingEvents);
+      const confirmed = await booking.bookPatient(ctx.credentials.patient, input());
+      let [confirmation] = await ctx.database.db.select().from(notifications).where(eq(notifications.appointmentId, confirmed.id));
+      expect(confirmation).toMatchObject({ event: "booking_created", status: "pending" });
+
+      const emailSender: EmailSender = { send: vi.fn(async (message) => {
+        if (message.subject.startsWith("Appointment confirmed")) {
+          expect(message.to).toBe(adminEmail);
+          expect(message.text).toContain("is confirmed");
+          expect(message.idempotencyKey).toBe(`appointment-booking_created-${confirmed.id}`);
+          return { status: "accepted" as const, providerMessageId: "email_confirmation_test" };
+        }
+        expect(message.text).toContain("Reason: Doctor unavailable");
+        expect(message.text).toContain("Available times on the same day:");
+        expect(message.text).toContain("These times are not reserved");
+        return { status: "failed" as const, errorCode: "RESEND_REJECTED" };
+      }) };
+      const delivery = createEmailDelivery(ctx.database.db, emailSender, ctx.protection, baseURL, { EMAIL_DELIEVERY_ON: "true" }, ctx.clock, vi.fn());
+      expect(await delivery.sendForAppointmentEvent(confirmed.id, "booking_created")).toBe(true);
+      [confirmation] = await ctx.database.db.select().from(notifications).where(eq(notifications.appointmentId, confirmed.id));
+      expect(confirmation).toMatchObject({ status: "accepted", providerReference: "email_confirmation_test", attempts: 1 });
+
+      const clinicVisit = await booking.bookForClinic(ctx.credentials.admin, clinicInput(`${date}T09:20:00Z`));
+      const doctor = createDoctorAppointmentsService(ctx.database.db, ctx.identity.access, () => ctx.protection, ctx.clock, emailCancellationEvents);
+      await doctor.cancel(ctx.credentials.admin, doctorInput(clinicVisit.id));
+      const [cancellation] = await ctx.database.db.select().from(notifications).where(and(eq(notifications.appointmentId, clinicVisit.id), eq(notifications.event, "appointment_cancelled")));
+      expect(cancellation).toMatchObject({ event: "appointment_cancelled", status: "pending" });
+      expect(cancellation.sameDaySlots).toContain("9:20 AM – 9:40 AM");
+      expect(await delivery.sendForAppointmentEvent(clinicVisit.id, "appointment_cancelled")).toBe(true);
+      const [failed] = await ctx.database.db.select().from(notifications).where(eq(notifications.id, cancellation.id));
+      expect(failed).toMatchObject({ status: "failed", errorCode: "RESEND_REJECTED", attempts: 1 });
+      expect((await ctx.database.db.select().from(appointments).where(eq(appointments.id, clinicVisit.id)))[0]).toMatchObject({ status: "cancelled", cancellationReason: "Doctor unavailable" });
+      await expect(doctor.retryNotification(ctx.credentials.staff, clinicVisit.id, "appointment_cancelled", "email")).resolves.toEqual({ status: "pending", appointmentId: clinicVisit.id, event: "appointment_cancelled", channel: "email" });
+      const [retried] = await ctx.database.db.select().from(notifications).where(eq(notifications.id, cancellation.id));
+      expect(retried).toMatchObject({ status: "pending", attempts: 1 });
+      await ctx.database.db.update(notifications).set({ status: "uncertain" }).where(eq(notifications.id, cancellation.id));
+      await expect(doctor.retryNotification(ctx.credentials.staff, clinicVisit.id, "appointment_cancelled", "email")).rejects.toMatchObject({ code: "NOTIFICATION_RETRY_UNAVAILABLE" });
+    } finally {
+      if (previous === undefined) delete process.env.EMAIL_DELIEVERY_ON;
+      else process.env.EMAIL_DELIEVERY_ON = previous;
+    }
+  });
+});

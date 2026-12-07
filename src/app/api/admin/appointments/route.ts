@@ -1,7 +1,7 @@
 import { after } from "next/server";
 import { getDatabase } from "@/db/server";
 import { createDoctorAppointmentsHandler } from "@/modules/booking/doctor-http";
-import { getDoctorAppointmentsService } from "@/modules/booking/doctor-server";
+import { getDoctorAppointmentsService } from "@/modules/booking/server";
 import { createPostNotificationDispatcher } from "@/modules/notifications/dispatch";
 import { readAuthEnvironment } from "@/platform/env";
 

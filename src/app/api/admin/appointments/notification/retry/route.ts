@@ -1,6 +1,6 @@
 import { after } from "next/server";
 import { getDatabase } from "@/db/server";
-import { getDoctorAppointmentsService } from "@/modules/booking/doctor-server";
+import { getDoctorAppointmentsService } from "@/modules/booking/server";
 import { createEmailRetryHandler } from "@/modules/booking/email-retry-http";
 import { createPostNotificationDispatcher } from "@/modules/notifications/dispatch";
 import { readAuthEnvironment } from "@/platform/env";

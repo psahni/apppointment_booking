@@ -1,9 +1,19 @@
 import "server-only";
 import { getDatabase } from "@/db/server";
 import { getIdentity } from "@/modules/identity/server";
-import { emailBookingEvents, whatsappBookingEvents } from "@/modules/notifications/events";
+import {
+  emailBookingEvents,
+  emailCancellationEvents,
+  whatsappBookingEvents,
+  whatsappCancellationEvents,
+} from "@/modules/notifications/events";
 import { createPatientBookingAccess } from "./access";
+import { createClinicBookingAvailability } from "./clinic-booking";
 import { createContactProtection } from "./contact-protection";
+import { createDoctorAppointmentsService } from "./doctor-appointments";
+import { createHostedBookingService } from "./hosted";
+import { createPatientAppointmentsService } from "./patient-appointments";
+import { createPatientCancellationService } from "./patient-cancellation";
 import { createBookingService } from "./service";
 
 export function getBookingService() {
@@ -20,4 +30,35 @@ export function getBookingService() {
       },
     },
   );
+}
+
+export function getHostedBookingService() {
+  return createHostedBookingService(getDatabase().db, getIdentity().patientAccess);
+}
+
+export function getClinicBookingAvailability() {
+  return createClinicBookingAvailability(getDatabase().db, getIdentity().access);
+}
+
+export function getDoctorAppointmentsService() {
+  return createDoctorAppointmentsService(
+    getDatabase().db,
+    getIdentity().access,
+    () => createContactProtection(process.env.BOOKING_DATA_KEY),
+    undefined,
+    {
+      async cancelled(tx, event) {
+        await whatsappCancellationEvents.cancelled?.(tx, event);
+        await emailCancellationEvents.cancelled?.(tx, event);
+      },
+    },
+  );
+}
+
+export function getPatientAppointmentsService() {
+  return createPatientAppointmentsService(getDatabase().db, getIdentity().patientAccess);
+}
+
+export function getPatientCancellationService() {
+  return createPatientCancellationService(getDatabase().db, getIdentity().patientAccess, undefined, whatsappCancellationEvents);
 }
