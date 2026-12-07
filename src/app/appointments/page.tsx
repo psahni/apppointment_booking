@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { isAPIError } from "better-auth/api";
 import { CalendarDays, Clock3, ShieldCheck } from "lucide-react";
 import { Brand } from "@/components/layout/brand";
-import { getPatientAppointmentsService } from "@/modules/booking/patient-server";
+import { getPatientAppointmentsService } from "@/modules/booking/server";
 import type { PatientAppointment } from "@/modules/booking/patient-appointments";
 import { rebookingPolicy } from "@/modules/booking/cancellation-policy";
 import { PatientActions } from "./patient-actions";

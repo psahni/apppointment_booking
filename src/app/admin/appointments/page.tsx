@@ -3,7 +3,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { isAPIError } from "better-auth/api";
 import { ClinicShell } from "@/components/layout/clinic-shell";
-import { getDoctorAppointmentsService } from "@/modules/booking/doctor-server";
+import { getDoctorAppointmentsService } from "@/modules/booking/server";
 import { appointmentTabSchema, doctorDateSchema } from "@/modules/booking/doctor-models";
 import { getIdentity } from "@/modules/identity/server";
 import { Button } from "@/components/ui/button";
