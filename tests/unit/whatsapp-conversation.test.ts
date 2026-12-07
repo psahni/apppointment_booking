@@ -22,10 +22,14 @@ describe("Meta WhatsApp conversation adapter", () => {
       { id: "wamid.1", from: "919876543210", timestamp: "1", type: "text", text: { body: "Hi" } },
       { id: "wamid.2", from: "919876543210", interactive: { type: "button_reply", button_reply: { id: "book" } } },
       { id: "wamid.3", from: "919876543210", interactive: { type: "list_reply", list_reply: { id: "D:2026-11-20" } } },
+      { id: "wamid.5", from: "919876543210", type: "image", image: { id: "img.1" } },
+      { id: "wamid.6", from: "919876543210", type: "audio", audio: { id: "aud.1" } },
     ] } }] }] })).toEqual([
       { id: "wamid.1", phone: "+919876543210", text: "Hi" },
       { id: "wamid.2", phone: "+919876543210", text: "book" },
       { id: "wamid.3", phone: "+919876543210", text: "D:2026-11-20" },
+      { id: "wamid.5", phone: "+919876543210", text: "", unsupported: true },
+      { id: "wamid.6", phone: "+919876543210", text: "", unsupported: true },
     ]);
     expect(incomingReplies({ entry: [{ changes: [{ value: { statuses: [{ id: "wamid.4" }] } }] }] })).toEqual([]);
   });

@@ -110,15 +110,34 @@ export const metaWebhookEnvelope = z.object({
   entry: z.array(z.object({ changes: z.array(z.object({ value: z.object({
     messages: z.array(z.object({
       id: z.string().min(1).max(512), from: z.string().regex(/^\d{7,15}$/),
+      type: z.string().max(64).optional(),
       text: z.object({ body: z.string().max(4096) }).optional(),
       interactive: z.object({ button_reply: z.object({ id: z.string().max(256) }).optional(), list_reply: z.object({ id: z.string().max(256) }).optional() }).optional(),
     }).passthrough()).optional(),
   }).passthrough() }).passthrough()) }).passthrough()) }).passthrough();
 
-export function incomingReplies(payload: unknown) {
+export type IncomingWhatsAppReply = {
+  id: string;
+  phone: string;
+  text: string;
+  unsupported?: true;
+};
+
+export function incomingReplies(payload: unknown): IncomingWhatsAppReply[] {
   const parsed = metaWebhookEnvelope.safeParse(payload);
   if (!parsed.success) return [];
-  return parsed.data.entry.flatMap((entry) => entry.changes.flatMap((change) => change.value.messages ?? [])).map((message) => ({
-    id: message.id, phone: `+${message.from}`, text: message.text?.body ?? message.interactive?.button_reply?.id ?? message.interactive?.list_reply?.id ?? "",
-  })).filter((message) => message.text.trim().length > 0);
+  const replies: IncomingWhatsAppReply[] = [];
+  for (const entry of parsed.data.entry) {
+    for (const change of entry.changes) {
+      for (const message of change.value.messages ?? []) {
+        const text = message.text?.body ?? message.interactive?.button_reply?.id ?? message.interactive?.list_reply?.id ?? "";
+        if (text.trim().length > 0) {
+          replies.push({ id: message.id, phone: `+${message.from}`, text });
+        } else if (message.type && message.type !== "text" && message.type !== "interactive") {
+          replies.push({ id: message.id, phone: `+${message.from}`, text: "", unsupported: true });
+        }
+      }
+    }
+  }
+  return replies;
 }

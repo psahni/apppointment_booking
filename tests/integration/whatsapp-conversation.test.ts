@@ -184,12 +184,14 @@ describe("WhatsApp conversational booking", () => {
     expect(await flow.process(phone, confirmationId, "confirm_updates")).toBeNull();
     expect(send).toHaveBeenCalledTimes(replyCount + 1);
     expect(await ctx.database.db.select({ id: appointments.id }).from(appointments).where(eq(appointments.source, "patient"))).toHaveLength(1);
-    for (const command of ["restart", "cancel_booking"]) {
-      expect(await inbound(command)).toMatchObject({ state: "BOOKING_COMPLETED", reply: { type: "text" } });
-    }
+    expect(await inbound("cancel_booking")).toMatchObject({ state: "BOOKING_COMPLETED", reply: { type: "text" } });
+    expect(await inbound("restart")).toMatchObject({ state: "BOOKING_COMPLETED", reply: { type: "buttons" } });
     expect(await inbound("menu")).toMatchObject({ state: "BOOKING_COMPLETED", reply: { type: "buttons" } });
     expect((await inbound("contact_support"))?.reply.body).toContain("+911234567890");
-    expect((await inbound("Please do not cancel my appointment"))?.state).toBe("BOOKING_COMPLETED");
+    const unrelatedAfterBooking = await inbound("Please do not cancel my appointment");
+    expect(unrelatedAfterBooking).toMatchObject({ state: "BOOKING_COMPLETED", reply: { type: "buttons" } });
+    expect(unrelatedAfterBooking?.reply.body).not.toContain("confirmed for");
+    expect(unrelatedAfterBooking?.reply.body).not.toContain("Reference:");
     expect(await inbound("i want to cancel")).toMatchObject({
       state: "CONFIRMING_CANCELLATION", reply: { type: "buttons", body: expect.stringContaining("Cancel your appointment") },
     });
@@ -365,5 +367,140 @@ describe("WhatsApp conversational booking", () => {
     }) };
     await createWhatsAppDelivery(ctx.database.db, sender, ctx.clock, vi.fn(), async () => "+919876543210", baseURL).runOnce("appointment_cancelled");
     expect(sender.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("handles unrecognized text before, during and after booking while preserving progress and explicit exits", async () => {
+    const phone = "+919876543250", email = "unrecognized-flow@example.test";
+    const chat = whatsappConversation(phone);
+
+    // Before booking: unrecognized text offers booking menu and support.
+    const before = await chat.message("random question");
+    expect(before).toMatchObject({
+      state: "MAIN_MENU",
+      reply: {
+        type: "buttons",
+        body: expect.stringContaining("didn’t recognize"),
+        buttons: expect.arrayContaining([{ id: "book", title: "Book appointment" }, { id: "support", title: "Contact support" }]),
+      },
+    });
+
+    // Free-text name and email still work normally.
+    await chat.message("book");
+    expect((await chat.message("Asha Patel"))?.state).toBe("WAITING_FOR_EMAIL");
+    await chat.message(email);
+    const dates = await chat.message("0000");
+    expect(dates?.state).toBe("SELECTING_DATE");
+
+    // Unrecognized text at SELECTING_DATE re-prompts and preserves state.
+    const badDate = await chat.message("next Tuesday please");
+    expect(badDate).toMatchObject({
+      state: "SELECTING_DATE",
+      reply: { type: "list", body: expect.stringContaining("choose an available date") },
+    });
+    const dateRow = badDate?.reply.type === "list" ? badDate.reply.rows.find((row) => /^D:\d/.test(row.id)) : undefined;
+    expect(dateRow).toBeDefined();
+    const times = await chat.message(dateRow!.id);
+    expect(times?.state).toBe("SELECTING_SLOT");
+
+    // Unrecognized text at SELECTING_SLOT re-prompts and preserves the selected date.
+    const badSlot = await chat.message("morning slot");
+    expect(badSlot).toMatchObject({
+      state: "SELECTING_SLOT",
+      reply: { type: "list", body: expect.stringContaining("choose an available time") },
+    });
+    expect(badSlot?.data.date).toBe(dateRow!.id.slice(2));
+    const slotRow = badSlot?.reply.type === "list" ? badSlot.reply.rows.find((row) => row.id.startsWith("S:")) : undefined;
+    expect(slotRow).toBeDefined();
+    expect((await chat.message(slotRow!.id))?.state).toBe("CONFIRMING_BOOKING");
+
+    // Unrecognized text at CONFIRMING_BOOKING re-prompts and preserves the pending confirmation.
+    const badConfirm = await chat.message("sounds good");
+    expect(badConfirm).toMatchObject({
+      state: "CONFIRMING_BOOKING",
+      reply: { type: "text", body: expect.stringContaining("Choose Confirm + updates") },
+    });
+    const confirmed = await chat.message("confirm_no_updates");
+    expect(confirmed?.state).toBe("BOOKING_COMPLETED");
+
+    // After booking: unrelated message offers menu/support and never repeats appointment details.
+    const after = await chat.message("thanks see you soon");
+    expect(after).toMatchObject({
+      state: "BOOKING_COMPLETED",
+      reply: {
+        type: "buttons",
+        body: expect.stringContaining("didn’t recognize"),
+        buttons: expect.arrayContaining([{ id: "book", title: "Book appointment" }, { id: "support", title: "Contact support" }]),
+      },
+    });
+    expect(after?.reply.body).not.toContain("confirmed for");
+    expect(after?.reply.body).not.toContain("Reference:");
+
+    // Explicit Cancel during a new booking returns cleanly to MAIN_MENU.
+    await chat.message("book");
+    expect((await chat.message("Cancel"))?.state).toBe("MAIN_MENU");
+  });
+
+  it("returns a short fallback for unsupported media, deduplicates retries, and preserves one booking after a failed confirmation reply", async () => {
+    const phone = "+919876543251", email = "media-retry@example.test";
+    const waBooking = createBookingService(
+      ctx.database.db,
+      { ...ctx.identity.access, requirePatientAccess: createPatientBookingAccess(ctx.identity.patient) },
+      ctx.protection,
+      ctx.clock,
+      whatsappBookingEvents,
+    );
+    let failNextSend = false;
+    const send = vi.fn(async (_to: string, _message: unknown) => {
+      void _to;
+      void _message;
+      if (failNextSend) {
+        failNextSend = false;
+        throw new Error("META_TEMPORARY_FAILURE");
+      }
+    });
+    const flow = createWhatsAppConversationService(
+      ctx.database.db,
+      waBooking,
+      createSlotAvailabilityService(ctx.database.db, ctx.clock),
+      ctx.identity.patient,
+      { send },
+      ctx.protectionKey,
+      ctx.clock,
+    );
+
+    await flow.process(phone, randomUUID(), "Hi");
+    await flow.process(phone, randomUUID(), "book");
+    await flow.process(phone, randomUUID(), "Media Patient");
+
+    // Unsupported image/audio preserves WAITING_FOR_EMAIL and name; duplicate webhook retry does not advance state.
+    const mediaId = randomUUID();
+    const mediaReply = await flow.process(phone, mediaId, "", { unsupported: true });
+    expect(mediaReply).toMatchObject({
+      state: "WAITING_FOR_EMAIL",
+      reply: { type: "text", body: expect.stringContaining("only read text messages and menu selections") },
+    });
+    expect(mediaReply?.data.name).toBe("Media Patient");
+    const sendsBeforeRetry = send.mock.calls.length;
+    expect(await flow.process(phone, mediaId, "", { unsupported: true })).toBeNull();
+    expect(send).toHaveBeenCalledTimes(sendsBeforeRetry + 1);
+
+    // Continue cleanly with email, OTP, date, slot.
+    await flow.process(phone, randomUUID(), email);
+    const dates = await flow.process(phone, randomUUID(), "0000");
+    const dateRow = dates?.reply.type === "list" ? dates.reply.rows.find((row) => /^D:\d/.test(row.id)) : undefined;
+    const times = await flow.process(phone, randomUUID(), dateRow!.id);
+    const slotRow = times?.reply.type === "list" ? times.reply.rows.find((row) => row.id.startsWith("S:")) : undefined;
+    await flow.process(phone, randomUUID(), slotRow!.id);
+
+    // Simulate Meta failing on the confirmation reply; webhook retry preserves the single committed appointment.
+    const confirmMessageId = randomUUID();
+    failNextSend = true;
+    await expect(flow.process(phone, confirmMessageId, "confirm_no_updates")).rejects.toThrow("WHATSAPP_REPLY_FAILED");
+    expect(await ctx.database.db.select({ id: appointments.id }).from(appointments).where(eq(appointments.source, "patient"))).toHaveLength(1);
+
+    // Retry with same webhook messageId resends cached confirmation without creating a duplicate booking.
+    expect(await flow.process(phone, confirmMessageId, "confirm_no_updates")).toBeNull();
+    expect(await ctx.database.db.select({ id: appointments.id }).from(appointments).where(eq(appointments.source, "patient"))).toHaveLength(1);
+    expect(send.mock.calls.at(-1)?.[1]).toMatchObject({ type: "text", body: expect.stringContaining("Your appointment is confirmed") });
   });
 });

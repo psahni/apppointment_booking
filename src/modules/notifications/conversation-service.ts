@@ -28,6 +28,8 @@ import {
   supportMessage,
   textMessage as text,
   timesMessage,
+  unrecognizedMenuMessage,
+  unsupportedMessageTypeFallback,
   withClinicContact,
 } from "./conversation-messages";
 import { MetaConversationSendError, type ConversationMessage, type ConversationSender } from "./meta-conversation";
@@ -124,7 +126,7 @@ export function createWhatsAppConversationService(
     return session;
   }
 
-  async function transition(tx: Transaction, senderHash: string, phone: string, messageId: string, incoming: string, now: Date) {
+  async function transition(tx: Transaction, senderHash: string, phone: string, messageId: string, incoming: string, now: Date, unsupported = false) {
     await tx.insert(whatsappConversations).values({ senderHash, state: "MAIN_MENU", payloadCiphertext: vault.encrypt(senderHash, { phone }), expiresAt: new Date(now.getTime() + SESSION_MS), updatedAt: now }).onConflictDoNothing();
     const [row] = await tx.select().from(whatsappConversations).where(eq(whatsappConversations.senderHash, senderHash)).for("update");
     const accepted = await tx.insert(whatsappWebhookMessages).values({ messageId, receivedAt: now }).onConflictDoNothing().returning({ messageId: whatsappWebhookMessages.messageId });
@@ -150,15 +152,17 @@ export function createWhatsAppConversationService(
     const wantsCancellation = command === "cancel_appointment" ||
       ((!bareCancel || state === "BOOKING_COMPLETED") && cancellationRequest.test(cancellationCommand));
     const keepAppointment = command === "keep_appointment" || command.replace(/\*/g, "").replace(/\s+/g, " ") === "keep appointment";
-    const showMenu = async () => {
+    const canCancelUpcoming = async () => {
       const principal = verifiedPrincipal(data);
-      if (!principal) return menu();
-      try { return menu((await readWhatsAppCancellableAppointments(tx, principal, now)).length > 0); }
+      if (!principal) return false;
+      try { return (await readWhatsAppCancellableAppointments(tx, principal, now)).length > 0; }
       catch (error) {
-        if (error instanceof BookingError && error.code === "SIGN_IN_REQUIRED") return menu();
+        if (error instanceof BookingError && error.code === "SIGN_IN_REQUIRED") return false;
         throw error;
       }
     };
+    const showMenu = async () => menu(await canCancelUpcoming());
+    const showUnrecognizedMenu = async () => unrecognizedMenuMessage(await canCancelUpcoming());
     const askCancellationEmail = () => {
       data = { phone, intent: "cancel" };
       state = "WAITING_FOR_EMAIL";
@@ -192,7 +196,9 @@ export function createWhatsAppConversationService(
       }
     };
     let reply: ConversationMessage;
-    if (keepAppointment) {
+    if (unsupported) {
+      reply = unsupportedMessageTypeFallback();
+    } else if (keepAppointment) {
       if (state === "SELECTING_CANCELLATION" || state === "CONFIRMING_CANCELLATION") {
         delete data.cancellation;
         state = "MAIN_MENU";
@@ -248,12 +254,10 @@ export function createWhatsAppConversationService(
         reply = withClinicContact("You can cancel your appointment in My appointments on the booking website or contact the clinic.", await clinicContact());
       } else if (normalized === "support" || normalized === "contact_support") {
         reply = await supportReply();
-      } else if (greetings.has(command)) {
+      } else if (greetings.has(command) || ["restart", "start over"].includes(command)) {
         reply = await showMenu();
       } else {
-        reply = withClinicContact(appointment?.status === "confirmed"
-          ? confirmationBody({ ...appointment, startsAt: appointment.startsAt.toISOString() })
-          : "Your booking is complete.", await clinicContact());
+        reply = await showUnrecognizedMenu();
       }
     } else if (command === "menu" || (greetings.has(command) && state !== "WAITING_FOR_NAME")) {
       state = "MAIN_MENU";
@@ -266,10 +270,10 @@ export function createWhatsAppConversationService(
       else if (normalized === "support" || normalized === "contact_support") {
         state = "SUPPORT_REQUESTED";
         reply = await supportReply();
-      } else reply = menu();
+      } else reply = await showUnrecognizedMenu();
     } else if (state === "SUPPORT_REQUESTED") {
       if (normalized === "book" || normalized === "book_appointment") { state = "WAITING_FOR_NAME"; data = { phone }; reply = text("What name should we use for your appointment? Send Cancel to return to the main menu."); }
-      else { state = "MAIN_MENU"; data = { phone }; reply = menu(); }
+      else { state = "MAIN_MENU"; data = { phone }; reply = await showUnrecognizedMenu(); }
     } else if (state === "WAITING_FOR_NAME") {
       const name = nameSchema.safeParse(normalized);
       if (!name.success) reply = text("Please enter your name (up to 100 characters).");
@@ -362,16 +366,22 @@ export function createWhatsAppConversationService(
         const cursor = normalized.slice("D:MORE:".length), choices = await dateChoices(cursor);
         data.dateNextCursor = choices.nextCursor;
         reply = choices.days.length ? datesMessage(choices.days, choices.nextCursor) : text("There are no more available dates. Send Cancel to return to the main menu.");
+      } else if (!normalized.startsWith("D:")) {
+        const choices = await dateChoices();
+        data.dateNextCursor = choices.nextCursor;
+        reply = choices.days.length
+          ? datesMessage(choices.days, choices.nextCursor, "Please choose an available date from the list, or send Cancel to return to the main menu.")
+          : text("No appointment times are currently available. Send Cancel to return to the main menu.");
       } else {
-      const date = normalized.startsWith("D:") ? normalized.slice(2) : "";
-      const view = date ? await slots.read(date).catch(() => null) : null;
-      const available = view?.slots.filter((slot) => slot.availability === "available") ?? [];
-      if (!view || !available.length) {
-        const choices = await dateChoices(); data.dateNextCursor = choices.nextCursor; reply = choices.days.length ? datesMessage(choices.days, choices.nextCursor) : text("No appointment times are currently available. Send Cancel to return to the main menu.");
-      } else {
-        data.date = date; data.slotPage = 0; state = "SELECTING_SLOT";
-        reply = timesMessage(date, view.timezone, available, 0);
-      }
+        const date = normalized.slice(2);
+        const view = date ? await slots.read(date).catch(() => null) : null;
+        const available = view?.slots.filter((slot) => slot.availability === "available") ?? [];
+        if (!view || !available.length) {
+          const choices = await dateChoices(); data.dateNextCursor = choices.nextCursor; reply = choices.days.length ? datesMessage(choices.days, choices.nextCursor) : text("No appointment times are currently available. Send Cancel to return to the main menu.");
+        } else {
+          data.date = date; data.slotPage = 0; state = "SELECTING_SLOT";
+          reply = timesMessage(date, view.timezone, available, 0);
+        }
       }
     } else if (state === "SELECTING_SLOT") {
       if (normalized === "S:MORE" || normalized === "S:PREVIOUS") {
@@ -379,16 +389,22 @@ export function createWhatsAppConversationService(
         const available = view?.slots.filter((choice) => choice.availability === "available") ?? [];
         const page = Math.max(0, (data.slotPage ?? 0) + (normalized === "S:MORE" ? 1 : -1)); data.slotPage = page;
         reply = view && data.date ? timesMessage(data.date, view.timezone, available, page) : text("Please choose an available date again.");
+      } else if (!normalized.startsWith("S:")) {
+        const view = data.date ? await slots.read(data.date).catch(() => null) : null;
+        const available = view?.slots.filter((choice) => choice.availability === "available") ?? [];
+        reply = view && data.date && available.length
+          ? timesMessage(data.date, view.timezone, available, data.slotPage ?? 0, "Please choose an available time from the list, or send Cancel to return to the main menu.")
+          : text("Please choose an available time from the list, or send Cancel to return to the main menu.");
       } else {
-      const startsAt = normalized.startsWith("S:") ? normalized.slice(2) : "";
-      const view = data.date ? await slots.read(data.date).catch(() => null) : null;
-      const slot = view?.slots.find((choice) => choice.startsAt === startsAt && choice.availability === "available");
-      if (!slot || !view || !data.name || !verifiedPrincipal(data)) {
-        state = "SELECTING_DATE"; const choices = await dateChoices(); data.dateNextCursor = choices.nextCursor; reply = choices.days.length ? datesMessage(choices.days, choices.nextCursor) : text("No appointment times are currently available.");
-      } else {
-        data.startsAt = slot.startsAt; data.requestId = uuid(); state = "CONFIRMING_BOOKING";
-        reply = bookingSummaryMessage(data.name, slot.startsAt, view.timezone);
-      }
+        const startsAt = normalized.slice(2);
+        const view = data.date ? await slots.read(data.date).catch(() => null) : null;
+        const slot = view?.slots.find((choice) => choice.startsAt === startsAt && choice.availability === "available");
+        if (!slot || !view || !data.name || !verifiedPrincipal(data)) {
+          state = "SELECTING_DATE"; const choices = await dateChoices(); data.dateNextCursor = choices.nextCursor; reply = choices.days.length ? datesMessage(choices.days, choices.nextCursor) : text("No appointment times are currently available.");
+        } else {
+          data.startsAt = slot.startsAt; data.requestId = uuid(); state = "CONFIRMING_BOOKING";
+          reply = bookingSummaryMessage(data.name, slot.startsAt, view.timezone);
+        }
       }
     } else if (state === "CONFIRMING_BOOKING") {
       if (normalized === "confirm_updates" || normalized === "confirm_no_updates") {
@@ -425,10 +441,10 @@ export function createWhatsAppConversationService(
     return { state, data, reply, duplicate: false };
   }
 
-  async function process(phone: string, messageId: string, incoming: string): Promise<{ state: State; data: Data; reply: ConversationMessage } | null> {
+  async function process(phone: string, messageId: string, incoming: string, options?: { unsupported?: boolean }): Promise<{ state: State; data: Data; reply: ConversationMessage } | null> {
     const senderHash = vault.senderHash(phone);
     // Hold the same sender row until its next state and deduplication receipt commit together.
-    const result = await stateDb.transaction((tx) => transition(tx, senderHash, phone, messageId, incoming, clock()));
+    const result = await stateDb.transaction((tx) => transition(tx, senderHash, phone, messageId, incoming, clock(), Boolean(options?.unsupported)));
     if (!result) return null;
     const { state, data, reply, duplicate } = result;
     try { await sender.send(phone, reply); }
