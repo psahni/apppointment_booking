@@ -38,6 +38,17 @@ export function menuMessage(canCancel = false): ConversationMessage {
   };
 }
 
+export function unrecognizedMenuMessage(canCancel = false): ConversationMessage {
+  return {
+    ...menuMessage(canCancel),
+    body: "I didn’t recognize that message. Use the buttons below to book an appointment or contact clinic support.",
+  };
+}
+
+export function unsupportedMessageTypeFallback(): ConversationMessage {
+  return textMessage("Sorry, I can only read text messages and menu selections here. Please reply with text or use the menu buttons, or send Menu to start over.");
+}
+
 export function supportMessage(clinic: { phone?: string; email?: string } | null): ConversationMessage {
   const methods = [clinic?.phone ? `Phone: ${clinic.phone}` : "", clinic?.email ? `Email: ${clinic.email}` : ""]
     .filter(Boolean)
@@ -58,7 +69,11 @@ export function confirmationBody(visit: { id: string; startsAt: string; timezone
   return `Your appointment is confirmed for ${shortTime(visit.startsAt, visit.timezone)} (${visit.timezone}). Reference: ${visit.id.slice(0, 8)}.`;
 }
 
-export function datesMessage(days: { date: string; available: number }[], nextCursor?: string): ConversationMessage {
+export function datesMessage(
+  days: { date: string; available: number }[],
+  nextCursor?: string,
+  body = "Choose an available date, or send Cancel to return to the main menu.",
+): ConversationMessage {
   const rows: { id: string; title: string; description?: string }[] = days.map(({ date, available }) => ({
     id: `D:${date}`,
     title: shortDate(date),
@@ -67,21 +82,27 @@ export function datesMessage(days: { date: string; available: number }[], nextCu
   if (nextCursor) rows.push({ id: `D:MORE:${nextCursor}`, title: "More dates" });
   return {
     type: "list",
-    body: "Choose an available date, or send Cancel to return to the main menu.",
+    body,
     button: "View dates",
     section: "Available dates",
     rows,
   };
 }
 
-export function timesMessage(date: string, timezone: string, available: { startsAt: string; label: string }[], page: number): ConversationMessage {
+export function timesMessage(
+  date: string,
+  timezone: string,
+  available: { startsAt: string; label: string }[],
+  page: number,
+  body = `Choose a time on ${shortDate(date)} (${timezone}), or send Cancel to return to the main menu.`,
+): ConversationMessage {
   const start = page * 8;
   const rows = available.slice(start, start + 8).map((slot) => ({ id: `S:${slot.startsAt}`, title: slot.label }));
   if (page > 0) rows.unshift({ id: "S:PREVIOUS", title: "Previous times" });
   if (start + 8 < available.length) rows.push({ id: "S:MORE", title: "More times" });
   return {
     type: "list",
-    body: `Choose a time on ${shortDate(date)} (${timezone}), or send Cancel to return to the main menu.`,
+    body,
     button: "View times",
     section: "Available times",
     rows,

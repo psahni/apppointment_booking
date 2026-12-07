@@ -23,7 +23,7 @@ export async function POST(request: Request) {
   try {
     const service = getWhatsAppConversationService();
     if (!service) return Response.json({ error: "Webhook disabled." }, { status: 404 });
-    for (const message of messages) await service.process(message.phone, message.id, message.text);
+    for (const message of messages) await service.process(message.phone, message.id, message.text, { unsupported: message.unsupported });
     return Response.json({ success: true });
   } catch {
     console.warn("WhatsApp webhook processing failed (PROCESSING_ERROR).");
