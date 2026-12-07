@@ -11,10 +11,27 @@ import { cancelWhatsAppAppointment, readWhatsAppCancellableAppointments } from "
 import type { createBookingService } from "@/modules/booking/service";
 import type { createSlotAvailabilityService } from "@/modules/scheduling/slots";
 import { createWhatsAppConversationVault } from "./conversation-vault";
+import {
+  bookingSummaryMessage,
+  cancellationListMessage,
+  cancellationRequest,
+  cancelledMessage,
+  confirmCancellationMessage,
+  confirmationBody,
+  datesMessage,
+  emailSchema,
+  greetings,
+  menuMessage as menu,
+  nameSchema,
+  noUpcomingCancellationsMessage,
+  numberReplacementMessage,
+  supportMessage,
+  textMessage as text,
+  timesMessage,
+  withClinicContact,
+} from "./conversation-messages";
 import { MetaConversationSendError, type ConversationMessage, type ConversationSender } from "./meta-conversation";
 
-const emailSchema = z.string().trim().toLowerCase().max(254).pipe(z.email());
-const nameSchema = z.string().trim().min(1).max(100).refine((value) => !/[\u0000-\u001f\u007f]/u.test(value));
 type State = "MAIN_MENU" | "WAITING_FOR_NAME" | "WAITING_FOR_EMAIL" | "WAITING_FOR_CODE" | "CONFIRMING_NUMBER_REPLACEMENT" | "SELECTING_DATE" | "SELECTING_SLOT" | "CONFIRMING_BOOKING" | "BOOKING_COMPLETED" | "SUPPORT_REQUESTED" | "SELECTING_CANCELLATION" | "CONFIRMING_CANCELLATION";
 type Data = { phone: string; name?: string; email?: string; patientUserId?: string; patientSessionId?: string; linkHash?: string; previousLinkHash?: string; date?: string; dateNextCursor?: string; startsAt?: string; requestId?: string; slotPage?: number; lastInboundId?: string; lastReply?: ConversationMessage;
   intent?: "cancel"; cancellationOffset?: number; cancellation?: { appointmentId: string; confirmationId: string };
@@ -31,24 +48,7 @@ const DAY_MS = 86_400_000;
 type Transaction = Parameters<Parameters<ApplicationDatabase["transaction"]>[0]>[0];
 const SESSION_MS = 30 * 60_000;
 const CANCELLATION_PAGE_SIZE = 9;
-// Match a complete, affirmative request. A match opens the flow and never confirms a cancellation.
-const cancellationRequest = /^(?:(?:i (?:want|need|would like) to|i['’]d like to|(?:can|could|would) (?:i|you)) )?(?:please )?cancel(?: (?:(?:my|the|an?) )?(?:(?:last|next|upcoming) )?appointment)?(?: please)?$/;
-const greetings = new Set(["hi", "hello", "hey", "menu", "start"]);
 type CancellableAppointment = Awaited<ReturnType<typeof readWhatsAppCancellableAppointments>>[number];
-
-function menu(canCancel = false): ConversationMessage {
-  return { type: "buttons", body: "Welcome to Nuvortiq Clinic. What would you like to do?", buttons: [
-    { id: "book", title: "Book appointment" }, { id: "support", title: "Contact support" },
-    ...(canCancel ? [{ id: "cancel_appointment", title: "Cancel appointment" }] : []),
-  ] };
-}
-function text(body: string): ConversationMessage { return { type: "text", body }; }
-function shortDate(date: string) {
-  return new Intl.DateTimeFormat("en", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(new Date(`${date}T12:00:00Z`));
-}
-function shortTime(startsAt: string, timezone: string) {
-  return new Intl.DateTimeFormat("en", { timeZone: timezone, dateStyle: "medium", timeStyle: "short" }).format(new Date(startsAt));
-}
 
 export function createWhatsAppConversationService(
   db: ApplicationDatabase,
@@ -69,16 +69,8 @@ export function createWhatsAppConversationService(
       : clinic?.email ? `Clinic support: ${clinic.email}` : "";
   }
 
-  function withClinicContact(body: string, contact: string) {
-    return text(contact ? `${body}\n\n${contact}` : body);
-  }
-
   async function supportReply(): Promise<ConversationMessage> {
-    const clinic = await readClinicConfiguration(db);
-    const methods = [clinic?.phone ? `Phone: ${clinic.phone}` : "", clinic?.email ? `Email: ${clinic.email}` : ""].filter(Boolean).join("\n");
-    return { type: "buttons", body: methods ? `Please contact the clinic team:\n${methods}` : "The clinic has not configured its phone or email contact yet. Please try again later.", buttons: [
-      { id: "book", title: "Book appointment" }, { id: "menu", title: "Main menu" },
-    ] };
+    return supportMessage(await readClinicConfiguration(db));
   }
 
   async function completedAppointment(data: Data) {
@@ -92,10 +84,6 @@ export function createWhatsAppConversationService(
     return appointment;
   }
 
-  function confirmationBody(visit: { id: string; startsAt: string; timezone: string }) {
-    return `Your appointment is confirmed for ${shortTime(visit.startsAt, visit.timezone)} (${visit.timezone}). Reference: ${visit.id.slice(0, 8)}.`;
-  }
-
   async function dateChoices(startDate?: string) {
     const first = await slots.read(startDate);
     if (!first.configured || first.noAvailableDates) return { first, days: [] as { date: string; available: number }[] };
@@ -107,19 +95,6 @@ export function createWhatsAppConversationService(
       if (available) days.push({ date, available });
     }
     return { first, days, nextCursor: cursor <= Date.parse(`${first.lastDate}T00:00:00Z`) ? new Date(cursor).toISOString().slice(0, 10) : undefined };
-  }
-
-  function datesMessage(days: { date: string; available: number }[], nextCursor?: string): ConversationMessage {
-    const rows: { id: string; title: string; description?: string }[] = days.map(({ date, available }) => ({ id: `D:${date}`, title: shortDate(date), description: `${available} available time${available === 1 ? "" : "s"}` }));
-    if (nextCursor) rows.push({ id: `D:MORE:${nextCursor}`, title: "More dates" });
-    return { type: "list", body: "Choose an available date, or send Cancel to return to the main menu.", button: "View dates", section: "Available dates", rows };
-  }
-
-  function timesMessage(date: string, timezone: string, available: { startsAt: string; label: string }[], page: number): ConversationMessage {
-    const start = page * 8, rows = available.slice(start, start + 8).map((slot) => ({ id: `S:${slot.startsAt}`, title: slot.label }));
-    if (page > 0) rows.unshift({ id: "S:PREVIOUS", title: "Previous times" });
-    if (start + 8 < available.length) rows.push({ id: "S:MORE", title: "More times" });
-    return { type: "list", body: `Choose a time on ${shortDate(date)} (${timezone}), or send Cancel to return to the main menu.`, button: "View times", section: "Available times", rows };
   }
 
   async function openDates(data: Data): Promise<ConversationMessage> {
@@ -193,8 +168,7 @@ export function createWhatsAppConversationService(
       const confirmationId = uuid();
       data.cancellation = { appointmentId: appointment.id, confirmationId };
       state = "CONFIRMING_CANCELLATION";
-      return { type: "buttons", body: `Cancel your appointment on ${shortTime(appointment.startsAt.toISOString(), appointment.timezone)} (${appointment.timezone})?`,
-        buttons: [{ id: "keep_appointment", title: "Keep appointment" }, { id: `C:CONFIRM:${confirmationId}`, title: "Confirm cancellation" }] };
+      return confirmCancellationMessage(appointment.startsAt.toISOString(), appointment.timezone, confirmationId);
     };
     const openCancellation = async (offset = 0): Promise<ConversationMessage> => {
       const principal = verifiedPrincipal(data);
@@ -206,18 +180,12 @@ export function createWhatsAppConversationService(
         if (!choices.length && offset > 0) return openCancellation();
         if (!choices.length) {
           state = "MAIN_MENU";
-          return { type: "buttons", body: "You don’t have any upcoming appointments to cancel.",
-            buttons: [{ id: "book", title: "Book appointment" }, { id: "menu", title: "Back to menu" }] };
+          return noUpcomingCancellationsMessage();
         }
         if (offset === 0 && choices.length === 1) return confirmCancellation(choices[0]);
         state = "SELECTING_CANCELLATION";
         data.cancellationOffset = offset;
-        const rows = choices.slice(0, CANCELLATION_PAGE_SIZE).map((choice) => ({
-          id: `C:SELECT:${choice.id}`, title: shortTime(choice.startsAt.toISOString(), choice.timezone), description: choice.timezone,
-        }));
-        if (choices.length > CANCELLATION_PAGE_SIZE) rows.push({ id: "C:MORE", title: "More appointments", description: "" });
-        return { type: "list", body: "Choose the appointment you want to cancel. Send Menu to go back.",
-          button: "View appointments", section: "Upcoming appointments", rows };
+        return cancellationListMessage(choices, CANCELLATION_PAGE_SIZE);
       } catch (error) {
         if (error instanceof BookingError && error.code === "SIGN_IN_REQUIRED") return askCancellationEmail();
         throw error;
@@ -258,8 +226,7 @@ export function createWhatsAppConversationService(
           await cancelWhatsAppAppointment(tx, principal, data.cancellation.appointmentId, clock);
           delete data.cancellation;
           state = "MAIN_MENU";
-          reply = { type: "buttons", body: "Your appointment has been cancelled.",
-            buttons: [{ id: "book", title: "Book appointment" }, { id: "menu", title: "Back to menu" }] };
+          reply = cancelledMessage();
         } catch (error) {
           if (!(error instanceof BookingError)) throw error;
           if (error.code === "SIGN_IN_REQUIRED") reply = askCancellationEmail();
@@ -351,9 +318,7 @@ export function createWhatsAppConversationService(
           } else {
             data.previousLinkHash = link?.linkHash;
             state = "CONFIRMING_NUMBER_REPLACEMENT";
-            reply = { type: "buttons", body: "Your email is verified. Replace the WhatsApp number linked to this account, or keep it and book just this visit from this number?", buttons: [
-              { id: "replace_number", title: "Replace number" }, { id: "keep_number", title: "Keep linked number" },
-            ] };
+            reply = numberReplacementMessage();
           }
         }
       }
@@ -422,9 +387,7 @@ export function createWhatsAppConversationService(
         state = "SELECTING_DATE"; const choices = await dateChoices(); data.dateNextCursor = choices.nextCursor; reply = choices.days.length ? datesMessage(choices.days, choices.nextCursor) : text("No appointment times are currently available.");
       } else {
         data.startsAt = slot.startsAt; data.requestId = uuid(); state = "CONFIRMING_BOOKING";
-        reply = { type: "buttons", body: `Appointment summary\nName: ${data.name}\nDate and time: ${shortTime(slot.startsAt, view.timezone)} (${view.timezone})\n\nChoose whether to receive WhatsApp appointment updates.`, buttons: [
-          { id: "confirm_updates", title: "Confirm + updates" }, { id: "confirm_no_updates", title: "Confirm only" }, { id: "cancel_booking", title: "Cancel" },
-        ] };
+        reply = bookingSummaryMessage(data.name, slot.startsAt, view.timezone);
       }
       }
     } else if (state === "CONFIRMING_BOOKING") {
