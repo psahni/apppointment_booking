@@ -70,10 +70,13 @@ test("doctor reviews contacts, abandons cancellation by keyboard and cancels wit
   await page.getByRole("tab", { name: "Cancelled (1)", exact: true }).click();
   await expect(page.getByRole("list", { name: "Clinic appointments", exact: true })).toContainText("Cancelled");
   await expect(page.getByRole("list", { name: "Clinic appointments", exact: true })).toContainText("Cancellation reason: Doctor unavailable");
+  await expect(page.getByRole("list", { name: "Clinic appointments", exact: true })).toContainText("Rebooking instruction: Please choose another available time.");
   const saved = await state(booked.id);
   expect(saved.appointment).toMatchObject({ status: "cancelled", reservation_id: null, original_time_blocked: true }); expect(saved.audit).toBe(1);
   expect(saved.reservations).toEqual([{ kind: "block", starts_at: new Date(`${day()}T09:00:00Z`), ends_at: new Date(`${day()}T09:35:00Z`) }]);
   await page.reload(); await expect(page.getByRole("list", { name: "Clinic appointments", exact: true })).toContainText("Cancelled");
+  await page.goto(`/admin/calendar?date=${day()}&view=day`);
+  await expect(page.getByRole("button", { name: "Break: 9:00 AM – 9:35 AM", exact: true })).toBeVisible();
   await page.goto("/appointments"); await expect(page.getByRole("list", { name: "Appointment history", exact: true })).toContainText("Cancelled");
 });
 
