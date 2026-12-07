@@ -179,3 +179,29 @@ test("two cancellations require a three-hour wait before another booking", async
   await expect(page.locator("main").getByRole("alert")).toContainText("wait 3 hours");
   await expect(page.locator("main").getByRole("alert")).toContainText("call the clinic");
 });
+
+test("patient can book the released slot again after cancelling", async ({ page }) => {
+  await setup(page);
+  const booked = await book(page);
+  await page.reload();
+  await open(page);
+  await dialog(page).getByRole("button", { name: "Cancel appointment", exact: true }).click();
+  await expect(page.getByRole("list", { name: "Appointment history", exact: true })).toContainText("Cancelled");
+
+  await page.getByRole("link", { name: "Book another appointment", exact: true }).click();
+  await expect(page).toHaveURL(/\/book$/);
+  await page.getByLabel("Appointment date", { exact: true }).fill(day());
+  await page.getByRole("button", { name: "Show times", exact: true }).click();
+  await page.getByRole("button", { name: "9:00 AM – 9:20 AM", exact: true }).click();
+  await page.getByLabel("Full name", { exact: true }).fill("Synthetic Rebooked Patient");
+  await page.getByLabel("Phone number", { exact: true }).fill("+919876543210");
+  await page.getByRole("button", { name: "Review booking", exact: true }).click();
+  await page.getByRole("button", { name: "Confirm booking", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Appointment confirmed", exact: true })).toBeVisible();
+
+  await page.getByRole("link", { name: "View My appointments", exact: true }).click();
+  await expect(page.getByRole("list", { name: "Upcoming appointments", exact: true }).getByRole("listitem")).toHaveCount(1);
+  await expect(page.getByRole("list", { name: "Upcoming appointments", exact: true })).toContainText("9:00 AM");
+  await expect(page.getByRole("list", { name: "Appointment history", exact: true })).toContainText("Cancelled");
+  expect(await state(booked.id)).toEqual({ status: "cancelled", reservation_id: null, cancellations: 1, reservations: 1 });
+});
