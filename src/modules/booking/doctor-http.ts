@@ -7,7 +7,12 @@ import { SchedulingError } from "@/modules/scheduling/models";
 import type { CancellationReceipt } from "./models";
 import { isTrustedOrigin, jsonPrivate } from "@/platform/http";
 
-export function createDoctorAppointmentsHandler(getService: () => ReturnType<typeof createDoctorAppointmentsService>, getTrustedOrigin: () => string, afterCancellation: (receipt: CancellationReceipt) => Promise<void> = async () => {}) {
+export function createDoctorAppointmentsHandler(
+  getService: () => ReturnType<typeof createDoctorAppointmentsService>,
+  getTrustedOrigin: () => string,
+  afterCancellation: (receipt: CancellationReceipt) => Promise<void> = async () => {},
+  afterReschedule: (receipt: { id: string; startsAt: string; endsAt: string; timezone: string }) => Promise<void> = async () => {},
+) {
   return async (request: Request) => {
     try {
       if (request.method === "GET") return jsonPrivate(await getService().view(request.headers, new URL(request.url).searchParams.get("date") ?? undefined));
@@ -21,6 +26,8 @@ export function createDoctorAppointmentsHandler(getService: () => ReturnType<typ
         if (!isTrustedOrigin(request, getTrustedOrigin)) return jsonPrivate({ error: "Request origin is not permitted." }, 403);
         const input: unknown = await request.json();
         const appointment = await getService().reschedule(request.headers, input);
+        try { await afterReschedule(appointment); }
+        catch { console.warn("Appointment rescheduled; email notice remains unresolved (POST_COMMIT_FAILURE)."); }
         return jsonPrivate({ appointment });
       }
       if (request.method !== "POST") return jsonPrivate({ error: "Method not allowed." }, 405);

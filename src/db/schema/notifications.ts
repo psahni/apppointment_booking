@@ -13,11 +13,12 @@ export const whatsappConsents = pgTable("whatsapp_consents", {
 
 export type NotificationStatus = "pending" | "sending" | "accepted" | "failed" | "uncertain" | "suppressed";
 export type NotificationChannel = "email" | "whatsapp";
+export type NotificationEvent = "booking_created" | "appointment_cancelled" | "appointment_rescheduled";
 export const notifications = pgTable("notifications", {
   id: uuid("id").primaryKey().defaultRandom(),
   channel: text("channel").$type<NotificationChannel>().notNull(),
   appointmentId: uuid("appointment_id").notNull().references(() => appointments.id, { onDelete: "cascade" }),
-  event: text("event").$type<"booking_created" | "appointment_cancelled">().notNull().default("booking_created"),
+  event: text("event").$type<NotificationEvent>().notNull().default("booking_created"),
   status: text("status").$type<NotificationStatus>().notNull().default("pending"),
   attempts: integer("attempts").notNull().default(0),
   startedAt: timestamp("started_at", { withTimezone: true }),
@@ -25,11 +26,13 @@ export const notifications = pgTable("notifications", {
   availableAt: timestamp("available_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   sameDaySlots: text("same_day_slots").array(),
+  previousStartsAt: timestamp("previous_starts_at", { withTimezone: true }),
+  previousTimezone: text("previous_timezone"),
   providerReference: text("provider_reference"),
   errorCode: text("error_code"),
 }, (t) => [unique("notification_appointment_event_channel").on(t.appointmentId, t.event, t.channel),
   check("notification_channel", sql`${t.channel} in ('email', 'whatsapp')`),
-  check("notification_event", sql`${t.event} in ('booking_created', 'appointment_cancelled')`),
+  check("notification_event", sql`${t.event} in ('booking_created', 'appointment_cancelled', 'appointment_rescheduled')`),
   check("notification_status", sql`${t.status} in ('pending', 'sending', 'accepted', 'failed', 'uncertain', 'suppressed')`),
   check("notification_attempt_count", sql`${t.attempts} between 0 and 1000`)]);
 

@@ -104,4 +104,32 @@ export const emailCancellationEvents: BookingCancellationEvents = {
       sameDaySlots,
     });
   },
+  async rescheduled(tx, event) {
+    if (!emailDeliveryEnabled()) return;
+    await tx.insert(notifications).values({
+      channel: "email",
+      appointmentId: event.appointmentId,
+      event: "appointment_rescheduled",
+      status: "pending",
+      attempts: 0,
+      previousStartsAt: event.previousStartsAt,
+      previousTimezone: event.previousTimezone,
+      availableAt: event.at,
+      updatedAt: event.at,
+    }).onConflictDoUpdate({
+      target: [notifications.appointmentId, notifications.event, notifications.channel],
+      set: {
+        status: "pending",
+        attempts: 0,
+        startedAt: null,
+        sentAt: null,
+        providerReference: null,
+        errorCode: null,
+        previousStartsAt: event.previousStartsAt,
+        previousTimezone: event.previousTimezone,
+        availableAt: event.at,
+        updatedAt: event.at,
+      },
+    });
+  },
 };

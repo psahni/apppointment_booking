@@ -325,4 +325,99 @@ describe("Resend appointment email outbox", () => {
       else process.env.EMAIL_DELIVERY_ON = previous;
     }
   });
+
+  it("queues and delivers reschedule emails with old/new times, resets on re-reschedule, supports retry, and suppresses stale notices", async () => {
+    const previous = process.env.EMAIL_DELIVERY_ON;
+    try {
+      const doctor = createDoctorAppointmentsService(ctx.database.db, ctx.identity.access, () => ctx.protection, ctx.clock, emailCancellationEvents);
+      const visit = await ctx.service.bookPatient(ctx.credentials.patient, input(`${date}T09:00:00Z`));
+
+      // Disabled flag does not queue a reschedule email.
+      process.env.EMAIL_DELIVERY_ON = "false";
+      await doctor.reschedule(ctx.credentials.staff, { appointmentId: visit.id, startsAt: `${date}T09:20:00Z` });
+      expect(await ctx.database.db.select().from(notifications).where(and(eq(notifications.appointmentId, visit.id), eq(notifications.event, "appointment_rescheduled")))).toHaveLength(0);
+
+      // Same-time no-op does not queue a reschedule email even when enabled.
+      process.env.EMAIL_DELIVERY_ON = "true";
+      await doctor.reschedule(ctx.credentials.staff, { appointmentId: visit.id, startsAt: `${date}T09:20:00Z` });
+      expect(await ctx.database.db.select().from(notifications).where(and(eq(notifications.appointmentId, visit.id), eq(notifications.event, "appointment_rescheduled")))).toHaveLength(0);
+
+      // Reschedule to 09:40Z queues one row with previousStartsAt = 09:20Z.
+      await doctor.reschedule(ctx.credentials.staff, { appointmentId: visit.id, startsAt: `${date}T09:40:00Z` });
+      const [queued] = await ctx.database.db.select().from(notifications).where(and(eq(notifications.appointmentId, visit.id), eq(notifications.event, "appointment_rescheduled")));
+      expect(queued).toMatchObject({ channel: "email", event: "appointment_rescheduled", status: "pending", attempts: 0, previousTimezone: "UTC" });
+      expect(queued.previousStartsAt?.toISOString()).toBe(`${date}T09:20:00.000Z`);
+
+      const sentMessages: { to: string; subject: string; text: string; html: string; idempotencyKey?: string }[] = [];
+      let failNext = true;
+      const emailSender: EmailSender = {
+        send: vi.fn(async (message) => {
+          sentMessages.push(message);
+          if (failNext) {
+            failNext = false;
+            return { status: "failed" as const, errorCode: "RESEND_REJECTED" };
+          }
+          return { status: "accepted" as const, providerMessageId: `email_reschedule_${sentMessages.length}` };
+        }),
+      };
+      const delivery = createEmailDelivery(ctx.database.db, emailSender, ctx.protection, baseURL, { EMAIL_DELIVERY_ON: "true" }, ctx.clock, vi.fn());
+
+      // Provider failure leaves the reschedule committed and lets staff retry email (not whatsapp).
+      expect(await delivery.sendForAppointmentEvent(visit.id, "appointment_rescheduled")).toBe(true);
+      expect((await ctx.database.db.select().from(appointments).where(eq(appointments.id, visit.id)))[0].startsAt.toISOString()).toBe(`${date}T09:40:00.000Z`);
+      expect((await ctx.database.db.select().from(notifications).where(eq(notifications.id, queued.id)))[0]).toMatchObject({ status: "failed", errorCode: "RESEND_REJECTED", attempts: 1 });
+      await expect(doctor.retryNotification(ctx.credentials.staff, visit.id, "appointment_rescheduled", "whatsapp")).rejects.toMatchObject({ code: "NOTIFICATION_RETRY_UNAVAILABLE" });
+      await expect(doctor.retryNotification(ctx.credentials.staff, visit.id, "appointment_rescheduled", "email")).resolves.toEqual({ status: "pending", appointmentId: visit.id, event: "appointment_rescheduled", channel: "email" });
+
+      // Retry succeeds with old & new times and idempotency key.
+      expect(await delivery.sendForAppointmentEvent(visit.id, "appointment_rescheduled")).toBe(true);
+      expect(sentMessages.at(-1)).toMatchObject({
+        to: adminEmail,
+        subject: expect.stringContaining("Appointment rescheduled"),
+        idempotencyKey: `appointment-appointment_rescheduled-${visit.id}-${date}T09:40:00.000Z`,
+      });
+      expect(sentMessages.at(-1)?.text).toContain("Previous date and time:");
+      expect(sentMessages.at(-1)?.text).toContain("09:20");
+      expect(sentMessages.at(-1)?.text).toContain("New date and time:");
+      expect(sentMessages.at(-1)?.text).toContain("09:40");
+      expect(sentMessages.at(-1)?.html).toContain("Previous date and time:");
+      expect((await ctx.database.db.select().from(notifications).where(eq(notifications.id, queued.id)))[0]).toMatchObject({ status: "accepted", attempts: 2 });
+
+      // Re-rescheduling resets the single row and uses a fresh idempotency key.
+      await doctor.reschedule(ctx.credentials.staff, { appointmentId: visit.id, startsAt: `${date}T10:00:00Z` });
+      const [resetRow] = await ctx.database.db.select().from(notifications).where(and(eq(notifications.appointmentId, visit.id), eq(notifications.event, "appointment_rescheduled")));
+      expect(resetRow).toMatchObject({ id: queued.id, status: "pending", attempts: 0, providerReference: null, errorCode: null });
+      expect(resetRow.previousStartsAt?.toISOString()).toBe(`${date}T09:40:00.000Z`);
+      expect(await delivery.sendForAppointmentEvent(visit.id, "appointment_rescheduled")).toBe(true);
+      expect(sentMessages.at(-1)?.idempotencyKey).toBe(`appointment-appointment_rescheduled-${visit.id}-${date}T10:00:00.000Z`);
+      expect(sentMessages.at(-1)?.text).toContain("09:40");
+      expect(sentMessages.at(-1)?.text).toContain("10:00");
+
+      // Cancelling before dispatch suppresses a pending reschedule email.
+      await doctor.reschedule(ctx.credentials.staff, { appointmentId: visit.id, startsAt: `${date}T10:20:00Z` });
+      await doctor.cancel(ctx.credentials.admin, doctorInput(visit.id));
+      const beforeSuppressCount = sentMessages.length;
+      expect(await delivery.sendForAppointmentEvent(visit.id, "appointment_rescheduled")).toBe(true);
+      expect(sentMessages).toHaveLength(beforeSuppressCount);
+      expect((await ctx.database.db.select().from(notifications).where(eq(notifications.id, queued.id)))[0]).toMatchObject({ status: "suppressed", errorCode: "APPOINTMENT_NO_LONGER_CURRENT" });
+
+      // Preview Maple demo override applies to reschedule emails too.
+      const demoVisit = await ctx.service.bookForClinic(ctx.credentials.admin, { ...clinicInput(`${date}T10:40:00Z`), email: "patient@mapleclinic.example" });
+      await doctor.reschedule(ctx.credentials.staff, { appointmentId: demoVisit.id, startsAt: `${date}T11:00:00Z` });
+      const previewDelivery = createEmailDelivery(
+        ctx.database.db,
+        emailSender,
+        ctx.protection,
+        baseURL,
+        { EMAIL_DELIVERY_ON: "true", VERCEL_ENV: "preview", PREVIEW_EMAIL_OVERRIDE: "preview-inbox@example.test" },
+        ctx.clock,
+        vi.fn(),
+      );
+      expect(await previewDelivery.sendForAppointmentEvent(demoVisit.id, "appointment_rescheduled")).toBe(true);
+      expect(sentMessages.at(-1)?.to).toBe("preview-inbox@example.test");
+    } finally {
+      if (previous === undefined) delete process.env.EMAIL_DELIVERY_ON;
+      else process.env.EMAIL_DELIVERY_ON = previous;
+    }
+  });
 });

@@ -3,7 +3,7 @@ import { and, asc, eq, gte, gt, inArray, lt, ne, sql } from "drizzle-orm";
 import type { ApplicationDatabase } from "@/db/connection";
 import { staffAccess, staffSession } from "@/db/schema/auth";
 import { appointments, bookingAudit } from "@/db/schema/booking";
-import { notifications } from "@/db/schema/notifications";
+import { notifications, type NotificationEvent } from "@/db/schema/notifications";
 import { doctorProfile } from "@/db/schema/clinic";
 import { dayOverrides, reservations } from "@/db/schema/scheduling";
 import { readClinicConfiguration } from "@/modules/clinic/repository";
@@ -98,11 +98,17 @@ export function createDoctorAppointmentsService(db: ApplicationDatabase, access:
       return receipt;
     }, { isolationLevel: "read committed" });
   }
-  async function retryNotification(headers: Headers, appointmentId: string, event: "booking_created" | "appointment_cancelled", channel: "email" | "whatsapp") {
+  async function retryNotification(headers: Headers, appointmentId: string, event: NotificationEvent, channel: "email" | "whatsapp") {
     await access.requireClinicAccess(headers);
     let enabled: boolean;
     try {
-      enabled = channel === "email" ? emailDeliveryEnabled() : event === "booking_created" ? Boolean(readWhatsAppConfig()) : Boolean(readConversationMetaConfig());
+      enabled = channel === "email"
+        ? emailDeliveryEnabled()
+        : event === "booking_created"
+          ? Boolean(readWhatsAppConfig())
+          : event === "appointment_cancelled"
+            ? Boolean(readConversationMetaConfig())
+            : false;
     } catch {
       if (channel === "whatsapp") throw new BookingError(409, "NOTIFICATION_RETRY_UNAVAILABLE", "WhatsApp test sender configuration is invalid or unavailable in this Preview. Check the Preview deployment and WHATSAPP_* settings.");
       throw new BookingError(409, "NOTIFICATION_RETRY_UNAVAILABLE", "This notification channel is disabled or not configured.");
@@ -190,6 +196,8 @@ export function createDoctorAppointmentsService(db: ApplicationDatabase, access:
         if (!slot) {
           throw new BookingError(409, "SLOT_UNAVAILABLE", "That slot is no longer available. Refresh the available times and choose another slot.");
         }
+        const previousStartsAt = appointment.startsAt;
+        const previousTimezone = appointment.timezone;
         await tx.update(reservations)
           .set({ startsAt: new Date(slot.occupiedStart), endsAt: new Date(slot.occupiedEnd) })
           .where(and(eq(reservations.id, appointment.reservationId), eq(reservations.doctorId, 1), eq(reservations.kind, "appointment")));
@@ -208,6 +216,7 @@ export function createDoctorAppointmentsService(db: ApplicationDatabase, access:
           actorId: principal.userId,
           createdAt: now,
         });
+        await events.rescheduled?.(tx, { appointmentId: appointment.id, previousStartsAt, previousTimezone, at: now });
         return { id: appointment.id, startsAt: slot.startsAt, endsAt: slot.endsAt, timezone: config.timezone };
       }, { isolationLevel: "read committed" });
     } catch (error) {

@@ -148,6 +148,13 @@
       "when": 1796817600000,
       "tag": "0020_appointment_reschedule_audit",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796904000000,
+      "tag": "0021_appointment_reschedule_email",
+      "breakpoints": true
     }
   ]
 }

@@ -2,7 +2,7 @@ import "server-only";
 import { and, eq } from "drizzle-orm";
 import type { ApplicationDatabase } from "@/db/connection";
 import { appointments } from "@/db/schema/booking";
-import { notifications, type NotificationChannel } from "@/db/schema/notifications";
+import { notifications, type NotificationChannel, type NotificationEvent } from "@/db/schema/notifications";
 import { createContactProtection } from "@/modules/booking/contact-protection";
 import type { BookingReceipt } from "@/modules/booking/models";
 import { createEmailDelivery, createWhatsAppDelivery } from "./delivery";
@@ -51,7 +51,7 @@ export function createPostNotificationDispatcher(
 ) {
   const bookingWhatsApp = createPostBookingWhatsApp(getDatabase, source, undefined, report, clock);
 
-  async function dispatchEmail(appointmentId: string, event: "booking_created" | "appointment_cancelled") {
+  async function dispatchEmail(appointmentId: string, event: NotificationEvent) {
     if (!emailDeliveryEnabled(source)) return;
     try {
       const appUrl = source.APP_URL ?? "http://localhost:3000";
@@ -86,9 +86,9 @@ export function createPostNotificationDispatcher(
     }
   }
 
-  return async (notification: { appointmentId: string; event: "booking_created" | "appointment_cancelled"; channel: NotificationChannel }) => {
+  return async (notification: { appointmentId: string; event: NotificationEvent; channel: NotificationChannel }) => {
     if (notification.channel === "email") return dispatchEmail(notification.appointmentId, notification.event);
     if (notification.event === "appointment_cancelled") return dispatchCancellationWhatsApp(notification.appointmentId);
-    return bookingWhatsApp({ id: notification.appointmentId });
+    if (notification.event === "booking_created") return bookingWhatsApp({ id: notification.appointmentId });
   };
 }

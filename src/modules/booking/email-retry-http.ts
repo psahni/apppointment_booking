@@ -1,14 +1,15 @@
 import "server-only";
 import { isAPIError } from "better-auth/api";
 import { z } from "zod";
+import type { NotificationEvent } from "@/db/schema/notifications";
 import { BookingError } from "./models";
 import type { createDoctorAppointmentsService } from "./doctor-appointments";
 import { isTrustedOrigin, jsonPrivate } from "@/platform/http";
 
-const retrySchema = z.object({ appointmentId: z.uuid(), event: z.enum(["booking_created", "appointment_cancelled"]), channel: z.enum(["email", "whatsapp"]) }).strict();
+const retrySchema = z.object({ appointmentId: z.uuid(), event: z.enum(["booking_created", "appointment_cancelled", "appointment_rescheduled"]), channel: z.enum(["email", "whatsapp"]) }).strict();
 
 export function createEmailRetryHandler(getService: () => ReturnType<typeof createDoctorAppointmentsService>, getTrustedOrigin: () => string,
-  afterRetry: (notification: { appointmentId: string; event: "booking_created" | "appointment_cancelled"; channel: "email" | "whatsapp" }) => Promise<void> = async () => {}) {
+  afterRetry: (notification: { appointmentId: string; event: NotificationEvent; channel: "email" | "whatsapp" }) => Promise<void> = async () => {}) {
   return async (request: Request) => {
     if (request.method !== "POST") return jsonPrivate({ error: "Method not allowed." }, 405);
     if (!isTrustedOrigin(request, getTrustedOrigin)) return jsonPrivate({ error: "Request origin is not permitted." }, 403);

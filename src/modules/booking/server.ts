@@ -51,6 +51,9 @@ export function getDoctorAppointmentsService() {
         await whatsappCancellationEvents.cancelled?.(tx, event);
         await emailCancellationEvents.cancelled?.(tx, event);
       },
+      async rescheduled(tx, event) {
+        await emailCancellationEvents.rescheduled?.(tx, event);
+      },
     },
   );
 }
