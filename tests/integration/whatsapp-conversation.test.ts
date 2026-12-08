@@ -503,4 +503,164 @@ describe("WhatsApp conversational booking", () => {
     expect(await ctx.database.db.select({ id: appointments.id }).from(appointments).where(eq(appointments.source, "patient"))).toHaveLength(1);
     expect(send.mock.calls.at(-1)?.[1]).toMatchObject({ type: "text", body: expect.stringContaining("Your appointment is confirmed") });
   });
+
+  it("enforces explicit confirmation, handles ambiguous dates and partial slots, and rejects stale buttons", async () => {
+    const phone = "+919876543260", email = "guardrails-flow@example.test";
+    const chat = whatsappConversation(phone);
+
+    // Stale interactive IDs at MAIN_MENU never create or cancel appointments.
+    expect((await chat.message("confirm_updates"))?.state).toBe("MAIN_MENU");
+    expect(await ctx.counts()).toEqual([0, 0, 0, 0]);
+
+    await chat.message("book");
+    // Stale button at WAITING_FOR_NAME does not advance state.
+    expect((await chat.message("D:2026-11-11"))?.state).toBe("WAITING_FOR_NAME");
+    await chat.message("Guardrail Patient");
+    await chat.message(email);
+    expect((await chat.message("0000"))?.state).toBe("SELECTING_DATE");
+
+    // Stale confirmation button at SELECTING_DATE cannot skip to booking.
+    const staleAtDate = await chat.message("confirm_updates");
+    expect(staleAtDate?.state).toBe("SELECTING_DATE");
+    expect(staleAtDate?.reply.body).toContain("earlier step");
+    expect(await ctx.counts()).toEqual([0, 0, 0, 0]);
+
+    // Past date, vague date, and ambiguous weekday all clarify without guessing.
+    const pastReply = await chat.message("yesterday");
+    expect(pastReply?.state).toBe("SELECTING_DATE");
+    expect(pastReply?.reply.body).toContain("in the past");
+
+    const weekdayReply = await chat.message("next Friday");
+    expect(weekdayReply?.state).toBe("SELECTING_DATE");
+    expect(weekdayReply?.reply.type).toBe("list");
+    expect(weekdayReply?.reply.body).toContain("Which date did you mean?");
+
+    // Unambiguous clinic-local relative date ("tomorrow" -> 2026-11-10 when ctx.now is 2026-11-09) opens slot selection without booking.
+    const tomorrowReply = await chat.message("tomorrow");
+    expect(tomorrowReply?.state).toBe("SELECTING_SLOT");
+    expect(tomorrowReply?.data.date).toBe(date);
+    expect(await ctx.counts()).toEqual([0, 0, 0, 0]);
+
+    // Partial slot choice ("morning") filters options and waits for explicit selection (never books).
+    const morningReply = await chat.message("morning");
+    expect(morningReply?.state).toBe("SELECTING_SLOT");
+    expect(morningReply?.reply.type).toBe("list");
+    expect(morningReply?.reply.body).toContain('Matching times for "morning"');
+    expect(await ctx.counts()).toEqual([0, 0, 0, 0]);
+
+    // Out-of-range time/index explains no match and keeps user in SELECTING_SLOT.
+    const noMatchReply = await chat.message("evening");
+    expect(noMatchReply?.state).toBe("SELECTING_SLOT");
+    expect(noMatchReply?.reply.body).toContain('No times matched "evening"');
+
+    // Selecting an exact slot moves to CONFIRMING_BOOKING; only explicit confirm commits the booking.
+    const chosenSlot = morningReply?.reply.type === "list" ? morningReply.reply.rows.find((row) => row.id.startsWith("S:")) : undefined;
+    expect(chosenSlot).toBeDefined();
+    const summary = await chat.message(chosenSlot!.id);
+    expect(summary?.state).toBe("CONFIRMING_BOOKING");
+    expect(summary?.reply.body).toContain("Guardrail Patient");
+    expect(await ctx.counts()).toEqual([0, 0, 0, 0]);
+
+    const confirmed = await chat.message("confirm_no_updates");
+    expect(confirmed?.state).toBe("BOOKING_COMPLETED");
+    expect(await ctx.counts()).toEqual([1, 1, 1, 1]);
+  });
+
+  it("enforces cancellation policy edge cases: late 2h warning, 3h cooldown after 2 cancellations, daily limit, and no-appointment fallback", async () => {
+    await ctx.clinic.save(ctx.credentials.admin, { ...configuration(), phone: "+1-555-0100", email: "desk@clinic.example" });
+    const phone = "+919876543261";
+    const chat = whatsappConversation(phone);
+
+    // No upcoming appointment to cancel: replies clearly without throwing.
+    await chat.message("cancel my appointment");
+    await chat.message(adminEmail);
+    const none = await chat.message("0000");
+    expect(none?.state).toBe("MAIN_MENU");
+    expect(none?.reply.body).toContain("don’t have any upcoming appointments to cancel");
+
+    // Create first appointment via patient service on 2026-11-10 at 09:00Z, then try booking a 2nd slot on the same date via WhatsApp -> PATIENT_DAILY_LIMIT.
+    const first = await ctx.service.bookPatient(ctx.credentials.patient, input(`${date}T09:00:00Z`));
+    await chat.message("book");
+    await chat.message("Daily Limit Patient");
+    await chat.message(adminEmail);
+    const sameDayTimes = await chat.message(`D:${date}`);
+    const nextSlot = sameDayTimes?.reply.type === "list" ? sameDayTimes.reply.rows.find((row) => row.id.startsWith("S:")) : undefined;
+    expect(nextSlot).toBeDefined();
+    await chat.message(nextSlot!.id);
+    const dailyLimitReply = await chat.message("confirm_no_updates");
+    expect(dailyLimitReply?.state).toBe("SELECTING_DATE");
+    expect(dailyLimitReply?.reply.body).toContain("already have an appointment on this clinic date");
+    expect(dailyLimitReply?.reply.body).not.toContain("That time is no longer available");
+
+    // Move clock to < 2 hours before first appointment (07:30Z for 09:00Z) and cancel in WhatsApp -> warns about late cancellation and records it.
+    ctx.now = new Date(`${date}T07:30:00Z`);
+    await chat.message("cancel my appointment");
+    const latePrompt = await chat.message(adminEmail);
+    expect(latePrompt?.state).toBe("CONFIRMING_CANCELLATION");
+    expect(latePrompt?.reply.body).toContain("within 2 hours");
+    expect(latePrompt?.reply.body).toContain("late cancellation");
+    const confirmFirst = latePrompt?.reply.type === "buttons" ? latePrompt.reply.buttons.find((b) => b.id.startsWith("C:CONFIRM:"))!.id : "";
+    const firstCancelled = await chat.message(confirmFirst);
+    expect(firstCancelled?.state).toBe("MAIN_MENU");
+    expect(firstCancelled?.reply.body).toContain("late cancellation");
+    const [firstRow] = await ctx.database.db.select({ late: appointments.patientCancellationLate }).from(appointments).where(eq(appointments.id, first.id));
+    expect(firstRow?.late).toBe(true);
+
+    // Book a second appointment on 2026-11-11 and cancel it -> triggers 3-hour cooldown notice and blocks rebooking with cooldown explanation.
+    const second = await ctx.service.bookPatient(ctx.credentials.patient, input("2026-11-11T09:00:00Z"));
+    const secondPrompt = await chat.message("cancel my appointment");
+    expect(secondPrompt?.state).toBe("CONFIRMING_CANCELLATION");
+    expect(secondPrompt?.reply.body).not.toContain("late cancellation");
+    const confirmSecond = secondPrompt?.reply.type === "buttons" ? secondPrompt.reply.buttons.find((b) => b.id.startsWith("C:CONFIRM:"))!.id : "";
+    const secondCancelled = await chat.message(confirmSecond);
+    expect(secondCancelled?.state).toBe("MAIN_MENU");
+    expect(secondCancelled?.reply.body).toContain("wait 3 hours");
+    expect(secondCancelled?.reply.body).toContain("+1-555-0100");
+    expect((await ctx.database.db.select({ status: appointments.status }).from(appointments).where(eq(appointments.id, second.id)))[0]?.status).toBe("cancelled");
+
+    // Attempting to book during the 3-hour cooldown explains the cooldown + clinic contact instead of claiming the slot is unavailable.
+    await chat.message("book");
+    await chat.message("Cooldown Patient");
+    await chat.message(adminEmail);
+    const laterTimes = await chat.message("D:2026-11-12");
+    const laterSlot = laterTimes?.reply.type === "list" ? laterTimes.reply.rows.find((row) => row.id.startsWith("S:")) : undefined;
+    expect(laterSlot).toBeDefined();
+    await chat.message(laterSlot!.id);
+    const cooldownBlocked = await chat.message("confirm_no_updates");
+    expect(cooldownBlocked?.state).toBe("MAIN_MENU");
+    expect(cooldownBlocked?.reply.body).toContain("wait 3 hours");
+    expect(cooldownBlocked?.reply.body).toContain("+1-555-0100");
+    expect(cooldownBlocked?.reply.body).not.toContain("That time is no longer available");
+  });
+
+  it("escalates calmly to clinic front-desk handoff after repeated ambiguous replies without mutating slots", async () => {
+    await ctx.clinic.save(ctx.credentials.admin, { ...configuration(), phone: "+1-555-0100", email: "desk@clinic.example" });
+    const phone = "+919876543262", email = "handoff-flow@example.test";
+    const chat = whatsappConversation(phone);
+
+    // 1st unrecognized message preserves #53 menu fallback; 2nd escalates to calm front-desk handoff.
+    const firstUnknown = await chat.message("can you prescribe medicine?");
+    expect(firstUnknown?.reply.body).toContain("didn’t recognize");
+    const handoff = await chat.message("still need help with billing");
+    expect(handoff?.state).toBe("MAIN_MENU");
+    expect(handoff?.reply.type).toBe("buttons");
+    expect(handoff?.reply.body).toContain("front desk");
+    expect(handoff?.reply.body).toContain("+1-555-0100");
+
+    // Repeated ambiguous replies at CONFIRMING_BOOKING escalate to handoff without booking the slot.
+    await chat.message("book");
+    await chat.message("Handoff Patient");
+    await chat.message(email);
+    const dates = await chat.message("0000");
+    const dateRow = dates?.reply.type === "list" ? dates.reply.rows.find((row) => /^D:\d/.test(row.id)) : undefined;
+    const times = await chat.message(dateRow!.id);
+    const slotRow = times?.reply.type === "list" ? times.reply.rows.find((row) => row.id.startsWith("S:")) : undefined;
+    await chat.message(slotRow!.id);
+
+    expect((await chat.message("maybe"))?.reply.body).toContain("Choose Confirm + updates");
+    const confirmHandoff = await chat.message("not sure");
+    expect(confirmHandoff?.state).toBe("CONFIRMING_BOOKING");
+    expect(confirmHandoff?.reply.body).toContain("front desk");
+    expect(await ctx.counts()).toEqual([0, 0, 0, 0]);
+  });
 });

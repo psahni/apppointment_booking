@@ -12,6 +12,7 @@ import type { ClinicPrincipal } from "@/modules/identity/access";
 import { clinicDate, dayBounds, generateSlots } from "@/modules/scheduling/engine";
 import type { ContactProtection } from "./contact-protection";
 import { verifiedPatientEmail } from "./access";
+import { cancellationCooldownUntil } from "./cancellation-policy";
 import { BookingError, clinicBookingSchema, patientBookingSchema, type BookingActor, type BookingReceipt, type PatientContact, type WhatsAppBookingPrincipal } from "./models";
 
 type Transaction = Parameters<Parameters<ApplicationDatabase["transaction"]>[0]>[0];
@@ -21,7 +22,6 @@ type BookingAccess = {
 };
 type BookingInput = { requestId: string; startsAt: string; name: string; phone: string; email?: string; whatsappConsent?: boolean };
 const RETRY_WINDOW_MS = 24 * 60 * 60 * 1000;
-const CANCELLATION_COOLDOWN_MS = 3 * 60 * 60 * 1000;
 
 async function assertActorActive(tx: Transaction, actor: BookingActor): Promise<string | undefined> {
   // Verify again after acquiring the schedule lock: queued requests may outlive a session
@@ -91,14 +91,7 @@ export function createBookingService(db: ApplicationDatabase, access: BookingAcc
               eq(appointments.status, "cancelled"),
               eq(bookingAudit.action, "cancelled"), eq(bookingAudit.actorKind, "patient"), eq(bookingAudit.actorId, actor.userId)))
             .orderBy(asc(bookingAudit.createdAt), asc(bookingAudit.id));
-          let cancellationsInCycle = 0, waitUntil = 0;
-          for (const cancellation of cancellations) {
-            const at = cancellation.at.getTime();
-            // Older data can contain cancellations made during a cooldown; extend the wait.
-            if (at < waitUntil) { waitUntil = at + CANCELLATION_COOLDOWN_MS; continue; }
-            cancellationsInCycle++;
-            if (cancellationsInCycle === 2) { waitUntil = at + CANCELLATION_COOLDOWN_MS; cancellationsInCycle = 0; }
-          }
+          const waitUntil = cancellationCooldownUntil(cancellations.map((c) => c.at));
           if (now.getTime() < waitUntil) throw new BookingError(409, "PATIENT_CANCELLATION_COOLDOWN", "After two cancellations, wait 3 hours from the latest cancellation before booking again, or call the clinic for help.");
 
         }
