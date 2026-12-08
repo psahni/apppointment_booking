@@ -2,7 +2,7 @@ import "server-only";
 import { and, asc, eq, inArray, lte } from "drizzle-orm";
 import type { ApplicationDatabase } from "@/db/connection";
 import { appointments } from "@/db/schema/booking";
-import { notifications, whatsappConsents, type NotificationChannel } from "@/db/schema/notifications";
+import { notifications, whatsappConsents, type NotificationChannel, type NotificationEvent } from "@/db/schema/notifications";
 import type { ContactProtection } from "@/modules/booking/contact-protection";
 import { readClinicConfiguration } from "@/modules/clinic/repository";
 import { clinicDate } from "@/modules/scheduling/engine";
@@ -10,7 +10,7 @@ import { appointmentEmailRecipient, emailDeliveryEnabled, escapeEmailHtml, type 
 import { logWhatsAppFailure, type WhatsAppFailureLogger } from "./logging";
 import type { WhatsAppSender } from "./meta";
 
-type NotificationEvent = "booking_created" | "appointment_cancelled";
+type WhatsAppNotificationEvent = "booking_created" | "appointment_cancelled";
 type NotificationRow = typeof notifications.$inferSelect;
 type Transaction = Parameters<Parameters<ApplicationDatabase["transaction"]>[0]>[0];
 type FailureReporter = (failure: { appointmentId: string; status: "failed" | "uncertain"; code: string }) => void;
@@ -119,7 +119,7 @@ export function createWhatsAppDelivery(
   recipientForAppointment?: (appointmentId: string) => Promise<string | null>,
   appUrl = process.env.APP_URL,
 ) {
-  async function dispatch(appointmentId?: string, event?: NotificationEvent): Promise<boolean> {
+  async function dispatch(appointmentId?: string, event?: WhatsAppNotificationEvent): Promise<boolean> {
     return dispatchNotification(db, {
       channel: "whatsapp",
       appointmentId,
@@ -183,9 +183,9 @@ export function createWhatsAppDelivery(
   }
 
   return {
-    runOnce: (event?: NotificationEvent) => dispatch(undefined, event),
+    runOnce: (event?: WhatsAppNotificationEvent) => dispatch(undefined, event),
     sendForAppointment: (appointmentId: string) => dispatch(appointmentId),
-    sendForAppointmentEvent: (appointmentId: string, event: NotificationEvent) => dispatch(appointmentId, event),
+    sendForAppointmentEvent: (appointmentId: string, event: WhatsAppNotificationEvent) => dispatch(appointmentId, event),
   };
 }
 
@@ -226,7 +226,9 @@ export function createEmailDelivery(
         }).from(appointments).where(eq(appointments.id, job.appointmentId)).for("update");
         const isCurrent = job.event === "booking_created"
           ? visit?.status === "confirmed" && visit.startsAt > now
-          : visit?.status === "cancelled" && visit.cancelledByStaffId !== null && visit.cancelledAt !== null;
+          : job.event === "appointment_rescheduled"
+            ? visit?.status === "confirmed" && visit.startsAt > now && job.previousStartsAt !== null
+            : visit?.status === "cancelled" && visit.cancelledByStaffId !== null && visit.cancelledAt !== null;
         if (!visit || !isCurrent) {
           return { ok: false, status: "suppressed", errorCode: "APPOINTMENT_NO_LONGER_CURRENT" };
         }
@@ -239,11 +241,21 @@ export function createEmailDelivery(
       async send(job, { visit, config }) {
         try {
           const contact = protection.decrypt(visit.id, visit.contactCiphertext);
-          const message = appointmentEmail(job.event, visit, job.sameDaySlots ?? [], config, appUrl);
+          const message = appointmentEmail(
+            job.event,
+            visit,
+            job.sameDaySlots ?? [],
+            config,
+            appUrl,
+            job.previousStartsAt ? { startsAt: job.previousStartsAt, timezone: job.previousTimezone ?? visit.timezone } : null,
+          );
+          const idempotencyKey = job.event === "appointment_rescheduled"
+            ? `appointment-${job.event}-${visit.id}-${visit.startsAt.toISOString()}`
+            : `appointment-${job.event}-${visit.id}`;
           const result = await sender.send({
             ...message,
             to: appointmentEmailRecipient(contact.email, source),
-            idempotencyKey: `appointment-${job.event}-${visit.id}`,
+            idempotencyKey,
           });
           return {
             status: result.status,
@@ -276,8 +288,11 @@ function appointmentEmail(
   sameDaySlots: string[],
   clinic: { clinicName: string; doctorName: string; email: string; phone: string },
   appUrl: string,
+  previous: { startsAt: Date; timezone: string } | null = null,
 ) {
-  const date = new Intl.DateTimeFormat("en-GB", { timeZone: visit.timezone, dateStyle: "full", timeStyle: "short" }).format(visit.startsAt);
+  const formatDate = (value: Date, timezone: string) =>
+    new Intl.DateTimeFormat("en-GB", { timeZone: timezone, dateStyle: "full", timeStyle: "short" }).format(value);
+  const date = formatDate(visit.startsAt, visit.timezone);
   const link = bookingUrlForDate(appUrl, visit.startsAt, visit.timezone);
   const contact = clinic.email ? ` at ${clinic.email}` : "";
   const phone = clinic.phone ? ` or ${clinic.phone}` : "";
@@ -289,17 +304,31 @@ function appointmentEmail(
       `Booking reference: ${visit.id}.`,
       `For help, contact the clinic${contact}${phone}.`,
     ]
-    : [
-      `Your appointment with ${clinic.doctorName} at ${clinic.clinicName} has been cancelled.`,
-      `Cancelled appointment: ${date} (${visit.timezone})`,
-      `Reason: ${visit.cancellationReason?.replace(/\s+/g, " ").trim() || "The clinic needs to change this appointment."}`,
-      sameDaySlots.length
-        ? `Available times on the same day: ${sameDaySlots.join(", ")}. These times are not reserved; choose a slot on the booking page: ${link}`
-        : `There are no available times on the same day. Check other dates on the booking page: ${link}`,
-      `For help, contact the clinic${contact}${phone}.`,
-    ];
+    : event === "appointment_rescheduled"
+      ? [
+        `Your appointment with ${clinic.doctorName} at ${clinic.clinicName} has been rescheduled.`,
+        ...(previous ? [`Previous date and time: ${formatDate(previous.startsAt, previous.timezone)} (${previous.timezone})`] : []),
+        `New date and time: ${date} (${visit.timezone})`,
+        `Duration: ${visit.durationMinutes} minutes.`,
+        `Booking reference: ${visit.id}.`,
+        `For help, contact the clinic${contact}${phone}.`,
+      ]
+      : [
+        `Your appointment with ${clinic.doctorName} at ${clinic.clinicName} has been cancelled.`,
+        `Cancelled appointment: ${date} (${visit.timezone})`,
+        `Reason: ${visit.cancellationReason?.replace(/\s+/g, " ").trim() || "The clinic needs to change this appointment."}`,
+        sameDaySlots.length
+          ? `Available times on the same day: ${sameDaySlots.join(", ")}. These times are not reserved; choose a slot on the booking page: ${link}`
+          : `There are no available times on the same day. Check other dates on the booking page: ${link}`,
+        `For help, contact the clinic${contact}${phone}.`,
+      ];
+  const subject = event === "booking_created"
+    ? `Appointment confirmed — ${clinic.clinicName}`
+    : event === "appointment_rescheduled"
+      ? `Appointment rescheduled — ${clinic.clinicName}`
+      : `Appointment cancelled — ${clinic.clinicName}`;
   return {
-    subject: event === "booking_created" ? `Appointment confirmed — ${clinic.clinicName}` : `Appointment cancelled — ${clinic.clinicName}`,
+    subject,
     text: `Hello,\n\n${lines.join("\n\n")}\n\nThank you,\n${clinic.clinicName}`,
     html: `<p>Hello,</p>${lines.map((line) => `<p>${escapeEmailHtml(line)}</p>`).join("")}<p>Thank you,<br>${escapeEmailHtml(clinic.clinicName)}</p>`,
   };
