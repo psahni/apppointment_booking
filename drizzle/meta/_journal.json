@@ -134,6 +134,13 @@
       "when": 1796644800000,
       "tag": "0018_drop_local_booking_emails",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796731200000,
+      "tag": "0019_appointment_status_audit",
+      "breakpoints": true
     }
   ]
 }
