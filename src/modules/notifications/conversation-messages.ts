@@ -65,6 +65,27 @@ export function supportMessage(clinic: { phone?: string; email?: string } | null
   };
 }
 
+export function handoffMessage(
+  clinic: { phone?: string; email?: string } | null,
+  canCancel = false,
+): ConversationMessage {
+  const methods = [clinic?.phone ? `Phone: ${clinic.phone}` : "", clinic?.email ? `Email: ${clinic.email}` : ""]
+    .filter(Boolean)
+    .join("\n");
+  const contactNote = methods
+    ? `For help from our front desk, reach us directly:\n${methods}`
+    : "Please reach out to the clinic front desk directly for further assistance.";
+  return {
+    type: "buttons",
+    body: `I’m having trouble matching that request. In this chat, you can book an appointment, cancel an upcoming appointment, or return to the main menu.\n\n${contactNote}`,
+    buttons: [
+      { id: "book", title: "Book appointment" },
+      { id: "menu", title: "Main menu" },
+      ...(canCancel ? [{ id: "cancel_appointment", title: "Cancel appointment" }] : []),
+    ],
+  };
+}
+
 export function confirmationBody(visit: { id: string; startsAt: string; timezone: string }) {
   return `Your appointment is confirmed for ${shortTime(visit.startsAt, visit.timezone)} (${visit.timezone}). Reference: ${visit.id.slice(0, 8)}.`;
 }
@@ -109,10 +130,18 @@ export function timesMessage(
   };
 }
 
-export function confirmCancellationMessage(startsAt: string, timezone: string, confirmationId: string): ConversationMessage {
+export function confirmCancellationMessage(
+  startsAt: string,
+  timezone: string,
+  confirmationId: string,
+  late = false,
+): ConversationMessage {
+  const lateNote = late
+    ? "\n\nNote: Because this is within 2 hours of your appointment, it will be recorded as a late cancellation."
+    : "";
   return {
     type: "buttons",
-    body: `Cancel your appointment on ${shortTime(startsAt, timezone)} (${timezone})?`,
+    body: `Cancel your appointment on ${shortTime(startsAt, timezone)} (${timezone})?${lateNote}`,
     buttons: [
       { id: "keep_appointment", title: "Keep appointment" },
       { id: `C:CONFIRM:${confirmationId}`, title: "Confirm cancellation" },
@@ -150,10 +179,20 @@ export function noUpcomingCancellationsMessage(): ConversationMessage {
   };
 }
 
-export function cancelledMessage(): ConversationMessage {
+export function cancelledMessage(
+  options?: { late?: boolean; cooldown?: boolean; contact?: string },
+): ConversationMessage {
+  const parts = ["Your appointment has been cancelled."];
+  if (options?.late) {
+    parts.push("Because it was within 2 hours of the appointment time, it has been recorded as a late cancellation.");
+  }
+  if (options?.cooldown) {
+    parts.push("After two cancellations, please wait 3 hours before booking again, or contact the clinic for help.");
+    if (options.contact) parts.push(options.contact);
+  }
   return {
     type: "buttons",
-    body: "Your appointment has been cancelled.",
+    body: parts.join("\n\n"),
     buttons: [
       { id: "book", title: "Book appointment" },
       { id: "menu", title: "Back to menu" },
