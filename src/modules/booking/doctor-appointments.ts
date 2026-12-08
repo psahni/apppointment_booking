@@ -1,16 +1,16 @@
 import "server-only";
-import { and, asc, eq, gte, gt, inArray, lt, sql } from "drizzle-orm";
+import { and, asc, eq, gte, gt, inArray, lt, ne, sql } from "drizzle-orm";
 import type { ApplicationDatabase } from "@/db/connection";
 import { staffAccess, staffSession } from "@/db/schema/auth";
 import { appointments, bookingAudit } from "@/db/schema/booking";
 import { notifications } from "@/db/schema/notifications";
 import { doctorProfile } from "@/db/schema/clinic";
-import { reservations } from "@/db/schema/scheduling";
+import { dayOverrides, reservations } from "@/db/schema/scheduling";
 import { readClinicConfiguration } from "@/modules/clinic/repository";
 import type { ClinicPrincipal } from "@/modules/identity/access";
-import { clinicDate, dayBounds } from "@/modules/scheduling/engine";
+import { clinicDate, dayBounds, generateSlots } from "@/modules/scheduling/engine";
 import type { ContactProtection } from "./contact-protection";
-import { doctorCancellationSchema, doctorDateSchema, doctorStatusUpdateSchema, type DoctorAppointmentsView } from "./doctor-models";
+import { doctorCancellationSchema, doctorDateSchema, doctorRescheduleSchema, doctorStatusUpdateSchema, type DoctorAppointmentsView } from "./doctor-models";
 import { BookingError, type CancellationReceipt } from "./models";
 import type { BookingCancellationEvents } from "./events";
 import { emailDeliveryEnabled } from "@/modules/notifications/email-provider";
@@ -45,6 +45,7 @@ export function createDoctorAppointmentsService(db: ApplicationDatabase, access:
         canCancel: (principal.role === "admin" || row.source === "clinic") && row.status === "confirmed" && row.startsAt > now,
         canManageCancellationDetails: principal.role === "admin",
         canUpdateStatus: row.status === "confirmed",
+        canReschedule: row.status === "confirmed" && row.startsAt > now,
         cancellation: row.cancelledByStaffId ? { reason: row.cancellationReason!, rebookingInstruction: row.rebookingInstruction!,
           originalTimeBlocked: row.originalTimeBlocked, cancelledAt: row.cancelledAt!.toISOString() } : null,
       })) };
@@ -141,5 +142,84 @@ export function createDoctorAppointmentsService(db: ApplicationDatabase, access:
       return { id: appointment.id, status: value.status };
     }, { isolationLevel: "read committed" });
   }
-  return { view, cancel, updateStatus, retryNotification };
+  async function reschedule(headers: Headers, input: unknown): Promise<{ id: string; startsAt: string; endsAt: string; timezone: string }> {
+    const principal = await access.requireClinicAccess(headers);
+    const value = doctorRescheduleSchema.parse(input);
+    try {
+      return await db.transaction(async (tx) => {
+        const [doctor] = await tx.select({ id: doctorProfile.id }).from(doctorProfile).where(eq(doctorProfile.id, 1)).for("update");
+        if (!doctor) throw new BookingError(404, "APPOINTMENT_NOT_FOUND", "This appointment was not found.");
+        const [current] = await tx.select({ role: staffAccess.role }).from(staffSession)
+          .innerJoin(staffAccess, eq(staffAccess.userId, staffSession.userId))
+          .where(and(eq(staffSession.id, principal.sessionId), eq(staffSession.userId, principal.userId),
+            gt(staffSession.expiresAt, sql`clock_timestamp()`), eq(staffAccess.active, true)));
+        if (!current || !["admin", "staff"].includes(current.role)) {
+          throw new BookingError(403, "ACCESS_DENIED", "Active clinic access is required. Sign in again.");
+        }
+        const [appointment] = await tx.select().from(appointments)
+          .where(and(eq(appointments.id, value.appointmentId), eq(appointments.doctorId, 1))).for("update");
+        if (!appointment) throw new BookingError(404, "APPOINTMENT_NOT_FOUND", "This appointment was not found.");
+        const now = clock();
+        if (appointment.status !== "confirmed" || appointment.startsAt <= now || !appointment.reservationId) {
+          throw new BookingError(409, "RESCHEDULE_NOT_ALLOWED", "Only confirmed appointments that have not started can be rescheduled.");
+        }
+        const targetStart = new Date(value.startsAt);
+        if (appointment.startsAt.getTime() === targetStart.getTime()) {
+          return {
+            id: appointment.id,
+            startsAt: appointment.startsAt.toISOString(),
+            endsAt: appointment.endsAt.toISOString(),
+            timezone: appointment.timezone,
+          };
+        }
+        const config = await readClinicConfiguration(tx);
+        if (!config) throw new BookingError(409, "CLINIC_NOT_READY", "Clinic settings must be saved before rescheduling.");
+        const targetDate = clinicDate(targetStart, config.timezone);
+        const bounds = dayBounds(targetDate, config.timezone);
+        const [override] = await tx.select().from(dayOverrides)
+          .where(and(eq(dayOverrides.doctorId, 1), eq(dayOverrides.date, targetDate)));
+        // Exclude this appointment's own reservation so shifting into its own previous buffer succeeds.
+        const occupied = await tx.select().from(reservations).where(and(
+          eq(reservations.doctorId, 1),
+          lt(reservations.startsAt, bounds.end),
+          gt(reservations.endsAt, bounds.start),
+          ne(reservations.id, appointment.reservationId),
+        ));
+        const slot = generateSlots(config, targetDate, override ?? null, occupied, now)
+          .find((candidate) => new Date(candidate.startsAt).getTime() === targetStart.getTime());
+        if (!slot) {
+          throw new BookingError(409, "SLOT_UNAVAILABLE", "That slot is no longer available. Refresh the available times and choose another slot.");
+        }
+        await tx.update(reservations)
+          .set({ startsAt: new Date(slot.occupiedStart), endsAt: new Date(slot.occupiedEnd) })
+          .where(and(eq(reservations.id, appointment.reservationId), eq(reservations.doctorId, 1), eq(reservations.kind, "appointment")));
+        await tx.update(appointments).set({
+          startsAt: new Date(slot.startsAt),
+          endsAt: new Date(slot.endsAt),
+          timezone: config.timezone,
+          durationMinutes: config.durationMinutes,
+          bufferBeforeMinutes: config.bufferBeforeMinutes,
+          bufferAfterMinutes: config.bufferAfterMinutes,
+        }).where(eq(appointments.id, appointment.id));
+        await tx.insert(bookingAudit).values({
+          appointmentId: appointment.id,
+          action: "rescheduled",
+          actorKind: "staff",
+          actorId: principal.userId,
+          createdAt: now,
+        });
+        return { id: appointment.id, startsAt: slot.startsAt, endsAt: slot.endsAt, timezone: config.timezone };
+      }, { isolationLevel: "read committed" });
+    } catch (error) {
+      let current: unknown = error;
+      for (let depth = 0; depth < 5 && current && typeof current === "object"; depth++) {
+        if ("code" in current && current.code === "23P01") {
+          throw new BookingError(409, "SLOT_UNAVAILABLE", "That slot is no longer available. Refresh the available times and choose another slot.");
+        }
+        current = "cause" in current ? current.cause : null;
+      }
+      throw error;
+    }
+  }
+  return { view, cancel, updateStatus, reschedule, retryNotification };
 }

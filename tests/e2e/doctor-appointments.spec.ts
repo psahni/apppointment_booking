@@ -179,3 +179,35 @@ test("admin and staff can mark confirmed visits completed or no-show and view th
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   expect((await page.request.patch("/api/admin/appointments", { headers: { origin }, data: { appointmentId: secondId, status: "completed" } })).status()).toBe(401);
 });
+
+test("admin and staff can reschedule a confirmed visit while abandoning leaves the original time intact", async ({ page }) => {
+  const booked = await setup(page);
+  const list = page.getByRole("list", { name: "Clinic appointments", exact: true });
+  await expect(list).toContainText("9:05 AM UTC – 9:25 AM UTC");
+
+  // Abandoning reschedule keeps original time intact.
+  await page.getByRole("button", { name: "Reschedule", exact: true }).click();
+  const rescheduleDialog = page.getByRole("dialog", { name: "Reschedule appointment", exact: true });
+  await expect(rescheduleDialog).toBeVisible();
+  await rescheduleDialog.getByRole("button", { name: "Keep current time", exact: true }).click();
+  await expect(rescheduleDialog).not.toBeVisible();
+  await expect(list).toContainText("9:05 AM UTC – 9:25 AM UTC");
+
+  // Admin reschedules from 9:05 AM to 9:40 AM.
+  await page.getByRole("button", { name: "Reschedule", exact: true }).click();
+  await rescheduleDialog.getByRole("button", { name: "9:40 AM – 10:00 AM", exact: true }).click();
+  await rescheduleDialog.getByRole("button", { name: "Confirm reschedule", exact: true }).click();
+  await expect(rescheduleDialog).not.toBeVisible();
+  await expect(list).toContainText("9:40 AM UTC – 10:00 AM UTC");
+  expect((await state(booked.id)).reservations).toEqual([{ kind: "appointment", starts_at: new Date(`${day()}T09:35:00Z`), ends_at: new Date(`${day()}T10:10:00Z`) }]);
+
+  // Active staff can also reschedule the visit to 10:15 AM.
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await signIn(page, true);
+  await page.goto(`/admin/appointments?date=${day()}`);
+  await page.getByRole("button", { name: "Reschedule", exact: true }).click();
+  await rescheduleDialog.getByRole("button", { name: "10:15 AM – 10:35 AM", exact: true }).click();
+  await rescheduleDialog.getByRole("button", { name: "Confirm reschedule", exact: true }).click();
+  await expect(rescheduleDialog).not.toBeVisible();
+  await expect(list).toContainText("10:15 AM UTC – 10:35 AM UTC");
+});

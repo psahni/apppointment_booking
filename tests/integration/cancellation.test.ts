@@ -239,7 +239,7 @@ describe("doctor appointment list and basic cancellation", () => {
   it("validates strict input, origin and method, and returns a private not-found result", async () => {
     const booked = await ctx.service.bookPatient(ctx.credentials.patient, input()), value = doctorInput(booked.id);
     for (const origin of [null, "https://untrusted.example"]) expect((await ctx.doctorHandler()(ctx.httpRequest("appointments", "admin", value, origin))).status).toBe(403);
-    expect((await ctx.doctorHandler()(ctx.httpRequest("appointments", "admin", value, baseURL, "PUT"))).status).toBe(405);
+    expect((await ctx.doctorHandler()(ctx.httpRequest("appointments", "admin", value, baseURL, "DELETE"))).status).toBe(405);
     for (const change of [{ appointmentId: "bad" }, { reason: " " }, { reason: "x".repeat(161) }, { reason: "hidden\nmedical" }, { rebookingInstruction: "x".repeat(301) }, { blockOriginalTime: "true" }, { role: "admin" }, { patientUserId: ctx.patientId }, { status: "cancelled" }]) {
       expect((await ctx.doctorHandler()(ctx.httpRequest("appointments", "admin", { ...value, ...change }))).status).toBe(400);
     }
@@ -460,6 +460,64 @@ describe("appointment status updates (completed / no_show)", () => {
     await ctx.database.db.update(staffAccess).set({ active: false }).where(eq(staffAccess.userId, ctx.staffId));
     expect((await ctx.doctorHandler()(ctx.httpRequest("appointments", "staff", { appointmentId: booked.id, status: "no_show" }, baseURL, "PATCH"))).status).toBe(403);
     expect((await ctx.database.db.select().from(appointments).where(eq(appointments.id, booked.id)))[0].status).toBe("confirmed");
+  });
+});
+
+describe("atomic clinic appointment rescheduling", () => {
+  it("moves occupancy atomically, allows repeat reschedules, frees the old slot and keeps identical retries idempotent", async () => {
+    const booked = await ctx.service.bookPatient(ctx.credentials.patient, input(`${date}T09:00:00Z`));
+    const firstMove = await ctx.doctorHandler()(ctx.httpRequest("appointments", "admin", { appointmentId: booked.id, startsAt: `${date}T10:00:00Z` }, baseURL, "PUT"));
+    expect(firstMove.status).toBe(200);
+    expect(await firstMove.json()).toEqual({
+      appointment: { id: booked.id, startsAt: `${date}T10:00:00.000Z`, endsAt: `${date}T10:20:00.000Z`, timezone: "UTC" },
+    });
+
+    // Identical retry is idempotent and writes no extra audit row.
+    expect((await ctx.doctorHandler()(ctx.httpRequest("appointments", "admin", { appointmentId: booked.id, startsAt: `${date}T10:00:00Z` }, baseURL, "PUT"))).status).toBe(200);
+    expect(await ctx.database.db.select().from(bookingAudit).where(and(eq(bookingAudit.appointmentId, booked.id), eq(bookingAudit.action, "rescheduled")))).toHaveLength(1);
+
+    // Old 09:00 slot is now free for another booking.
+    await expect(ctx.service.bookForClinic(ctx.credentials.staff, clinicInput(`${date}T09:00:00Z`))).resolves.toMatchObject({ status: "confirmed" });
+
+    // Staff can reschedule the same appointment a second time (recording a second audit entry).
+    const secondMove = await ctx.doctorHandler()(ctx.httpRequest("appointments", "staff", { appointmentId: booked.id, startsAt: `${date}T10:20:00Z` }, baseURL, "PUT"));
+    expect(secondMove.status).toBe(200);
+    expect(await ctx.database.db.select().from(bookingAudit).where(and(eq(bookingAudit.appointmentId, booked.id), eq(bookingAudit.action, "rescheduled")))).toHaveLength(2);
+    const [updated] = await ctx.database.db.select().from(appointments).where(eq(appointments.id, booked.id));
+    expect(updated.startsAt.toISOString()).toBe(`${date}T10:20:00.000Z`);
+  });
+
+  it("serializes competing reschedules and preserves the original booking untouched on conflict", async () => {
+    const first = await ctx.service.bookPatient(ctx.credentials.patient, input(`${date}T09:00:00Z`));
+    const second = await ctx.service.bookForClinic(ctx.credentials.staff, clinicInput(`${date}T09:20:00Z`));
+    const target = `${date}T11:00:00Z`;
+    const [resA, resB] = await Promise.all([
+      ctx.doctorHandler()(ctx.httpRequest("appointments", "admin", { appointmentId: first.id, startsAt: target }, baseURL, "PUT")),
+      ctx.doctorHandler()(ctx.httpRequest("appointments", "staff", { appointmentId: second.id, startsAt: target }, baseURL, "PUT")),
+    ]);
+    expect([resA.status, resB.status].sort()).toEqual([200, 409]);
+
+    const loserId = resA.status === 409 ? first.id : second.id;
+    const loserOriginalStart = resA.status === 409 ? `${date}T09:00:00.000Z` : `${date}T09:20:00.000Z`;
+    const [loser] = await ctx.database.db.select().from(appointments).where(eq(appointments.id, loserId));
+    expect(loser.status).toBe("confirmed");
+    expect(loser.startsAt.toISOString()).toBe(loserOriginalStart);
+    expect(await ctx.counts()).toEqual([2, 2, 3, 2]);
+  });
+
+  it("rejects non-confirmed, started, unauthorized, disabled-staff and bad-origin reschedule requests", async () => {
+    const booked = await ctx.service.bookPatient(ctx.credentials.patient, input(`${date}T09:00:00Z`));
+    for (const role of ["anonymous", "patient"] as const) {
+      expect((await ctx.doctorHandler()(ctx.httpRequest("appointments", role, { appointmentId: booked.id, startsAt: `${date}T10:00:00Z` }, baseURL, "PUT"))).status).toBe(401);
+    }
+    expect((await ctx.doctorHandler()(ctx.httpRequest("appointments", "admin", { appointmentId: booked.id, startsAt: `${date}T10:00:00Z` }, "https://evil.example", "PUT"))).status).toBe(403);
+    expect((await ctx.doctorHandler()(ctx.httpRequest("appointments", "admin", { appointmentId: booked.id, startsAt: "not-a-timestamp" }, baseURL, "PUT"))).status).toBe(400);
+
+    await ctx.database.db.update(staffAccess).set({ active: false }).where(eq(staffAccess.userId, ctx.staffId));
+    expect((await ctx.doctorHandler()(ctx.httpRequest("appointments", "staff", { appointmentId: booked.id, startsAt: `${date}T10:00:00Z` }, baseURL, "PUT"))).status).toBe(403);
+
+    await ctx.doctorService().updateStatus(ctx.credentials.admin, { appointmentId: booked.id, status: "completed" });
+    expect((await ctx.doctorHandler()(ctx.httpRequest("appointments", "admin", { appointmentId: booked.id, startsAt: `${date}T10:00:00Z` }, baseURL, "PUT"))).status).toBe(409);
   });
 });
 

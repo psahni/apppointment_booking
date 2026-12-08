@@ -17,6 +17,12 @@ export function createDoctorAppointmentsHandler(getService: () => ReturnType<typ
         const appointment = await getService().updateStatus(request.headers, input);
         return jsonPrivate({ appointment });
       }
+      if (request.method === "PUT") {
+        if (!isTrustedOrigin(request, getTrustedOrigin)) return jsonPrivate({ error: "Request origin is not permitted." }, 403);
+        const input: unknown = await request.json();
+        const appointment = await getService().reschedule(request.headers, input);
+        return jsonPrivate({ appointment });
+      }
       if (request.method !== "POST") return jsonPrivate({ error: "Method not allowed." }, 405);
       if (!isTrustedOrigin(request, getTrustedOrigin)) return jsonPrivate({ error: "Request origin is not permitted." }, 403);
       const input: unknown = await request.json();
