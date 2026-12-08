@@ -143,3 +143,39 @@ test("staff can read patient-created visits but cannot cancel them", async ({ pa
   expect(response.status()).toBe(403);
   expect((await state(booked.id)).appointment.status).toBe("confirmed");
 });
+
+test("admin and staff can mark confirmed visits completed or no-show and view them in Other history", async ({ page }) => {
+  await setup(page);
+  const origin = new URL(page.url()).origin;
+  const second = await page.request.post("/api/admin/bookings", {
+    headers: { origin },
+    data: { requestId: randomUUID(), startsAt: `${day()}T09:40:00Z`, name: "Second Agenda Patient", email: "other@example.test", phone: "+919876543211" },
+  });
+  expect(second.status()).toBe(200);
+  const secondId = ((await second.json()).receipt as { id: string }).id;
+
+  await page.goto(`/admin/appointments?date=${day()}`);
+  const list = page.getByRole("list", { name: "Clinic appointments", exact: true });
+  const firstCard = list.getByRole("listitem").filter({ hasText: "Synthetic Doctor-list Patient" });
+  await firstCard.getByRole("button", { name: "Mark completed", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "Confirmed (1)", exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "Other history (1)", exact: true }).click();
+  await expect(list).toContainText("Synthetic Doctor-list Patient");
+  await expect(list).toContainText("Completed");
+  await expect(list.getByRole("button", { name: "Mark completed", exact: true })).toHaveCount(0);
+
+  // Active staff can mark the remaining confirmed visit as no-show.
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await signIn(page, true);
+  await page.goto(`/admin/appointments?date=${day()}`);
+  const secondCard = list.getByRole("listitem").filter({ hasText: "Second Agenda Patient" });
+  await secondCard.getByRole("button", { name: "Mark no-show", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "Confirmed (0)", exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "Other history (2)", exact: true }).click();
+  await expect(list).toContainText("Second Agenda Patient");
+  await expect(list).toContainText("Not attended");
+
+  // Anonymous PATCH is rejected.
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  expect((await page.request.patch("/api/admin/appointments", { headers: { origin }, data: { appointmentId: secondId, status: "completed" } })).status()).toBe(401);
+});

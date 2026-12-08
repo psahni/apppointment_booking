@@ -52,7 +52,7 @@ export const bookingAudit = pgTable("booking_audit", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   unique("booking_audit_creation").on(table.appointmentId, table.action),
-  check("booking_audit_action", sql`${table.action} in ('created', 'cancelled')`),
+  check("booking_audit_action", sql`${table.action} in ('created', 'cancelled', 'completed', 'no_show')`),
   check("booking_audit_actor", sql`${table.actorKind} in ('patient', 'staff')`),
 ]);
 

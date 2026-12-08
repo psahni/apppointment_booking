@@ -10,7 +10,7 @@ import { readClinicConfiguration } from "@/modules/clinic/repository";
 import type { ClinicPrincipal } from "@/modules/identity/access";
 import { clinicDate, dayBounds } from "@/modules/scheduling/engine";
 import type { ContactProtection } from "./contact-protection";
-import { doctorCancellationSchema, doctorDateSchema, type DoctorAppointmentsView } from "./doctor-models";
+import { doctorCancellationSchema, doctorDateSchema, doctorStatusUpdateSchema, type DoctorAppointmentsView } from "./doctor-models";
 import { BookingError, type CancellationReceipt } from "./models";
 import type { BookingCancellationEvents } from "./events";
 import { emailDeliveryEnabled } from "@/modules/notifications/email-provider";
@@ -44,6 +44,7 @@ export function createDoctorAppointmentsService(db: ApplicationDatabase, access:
         notifications: noticesByAppointment.get(row.id) ?? [],
         canCancel: (principal.role === "admin" || row.source === "clinic") && row.status === "confirmed" && row.startsAt > now,
         canManageCancellationDetails: principal.role === "admin",
+        canUpdateStatus: row.status === "confirmed",
         cancellation: row.cancelledByStaffId ? { reason: row.cancellationReason!, rebookingInstruction: row.rebookingInstruction!,
           originalTimeBlocked: row.originalTimeBlocked, cancelledAt: row.cancelledAt!.toISOString() } : null,
       })) };
@@ -114,5 +115,31 @@ export function createDoctorAppointmentsService(db: ApplicationDatabase, access:
       return { status: "pending" as const, appointmentId, event, channel };
     });
   }
-  return { view, cancel, retryNotification };
+  async function updateStatus(headers: Headers, input: unknown): Promise<{ id: string; status: "completed" | "no_show" }> {
+    const principal = await access.requireClinicAccess(headers);
+    const value = doctorStatusUpdateSchema.parse(input);
+    return db.transaction(async (tx) => {
+      const [doctor] = await tx.select({ id: doctorProfile.id }).from(doctorProfile).where(eq(doctorProfile.id, 1)).for("update");
+      if (!doctor) throw new BookingError(404, "APPOINTMENT_NOT_FOUND", "This appointment was not found.");
+      const [current] = await tx.select({ role: staffAccess.role }).from(staffSession)
+        .innerJoin(staffAccess, eq(staffAccess.userId, staffSession.userId))
+        .where(and(eq(staffSession.id, principal.sessionId), eq(staffSession.userId, principal.userId),
+          gt(staffSession.expiresAt, sql`clock_timestamp()`), eq(staffAccess.active, true)));
+      if (!current || !["admin", "staff"].includes(current.role)) {
+        throw new BookingError(403, "ACCESS_DENIED", "Active clinic access is required. Sign in again.");
+      }
+      const [appointment] = await tx.select().from(appointments)
+        .where(and(eq(appointments.id, value.appointmentId), eq(appointments.doctorId, 1))).for("update");
+      if (!appointment) throw new BookingError(404, "APPOINTMENT_NOT_FOUND", "This appointment was not found.");
+      if (appointment.status === value.status) return { id: appointment.id, status: value.status };
+      if (appointment.status !== "confirmed") {
+        throw new BookingError(409, "STATUS_UPDATE_NOT_ALLOWED", "Only confirmed appointments can be marked completed or not attended. Refresh appointments.");
+      }
+      const now = clock();
+      await tx.update(appointments).set({ status: value.status }).where(eq(appointments.id, appointment.id));
+      await tx.insert(bookingAudit).values({ appointmentId: appointment.id, action: value.status, actorKind: "staff", actorId: principal.userId, createdAt: now });
+      return { id: appointment.id, status: value.status };
+    }, { isolationLevel: "read committed" });
+  }
+  return { view, cancel, updateStatus, retryNotification };
 }

@@ -421,6 +421,48 @@ describe("patient appointment cancellation", () => {
   });
 });
 
+describe("appointment status updates (completed / no_show)", () => {
+  it("allows admin and staff to mark confirmed visits completed or no_show idempotently with audit and rejects conflicts", async () => {
+    const first = await ctx.service.bookPatient(ctx.credentials.patient, input());
+    const second = await ctx.service.bookForClinic(ctx.credentials.staff, clinicInput(`${date}T09:20:00Z`));
+    const cancelled = await ctx.service.bookForClinic(ctx.credentials.staff, clinicInput(`${date}T09:40:00Z`));
+    await ctx.doctorService().cancel(ctx.credentials.admin, doctorInput(cancelled.id));
+
+    const completedRes = await ctx.doctorHandler()(ctx.httpRequest("appointments", "admin", { appointmentId: first.id, status: "completed" }, baseURL, "PATCH"));
+    expect(completedRes.status).toBe(200);
+    expect(await completedRes.json()).toEqual({ appointment: { id: first.id, status: "completed" } });
+    // Identical retry is idempotent without duplicating audit rows.
+    expect((await ctx.doctorHandler()(ctx.httpRequest("appointments", "admin", { appointmentId: first.id, status: "completed" }, baseURL, "PATCH"))).status).toBe(200);
+    expect(await ctx.database.db.select().from(bookingAudit).where(and(eq(bookingAudit.appointmentId, first.id), eq(bookingAudit.action, "completed")))).toHaveLength(1);
+    // Conflicting transition from completed to no_show is rejected.
+    expect((await ctx.doctorHandler()(ctx.httpRequest("appointments", "admin", { appointmentId: first.id, status: "no_show" }, baseURL, "PATCH"))).status).toBe(409);
+
+    // Active staff can mark a confirmed visit as no_show, retaining its reservation record.
+    const noShowRes = await ctx.doctorHandler()(ctx.httpRequest("appointments", "staff", { appointmentId: second.id, status: "no_show" }, baseURL, "PATCH"));
+    expect(noShowRes.status).toBe(200);
+    const [updatedSecond] = await ctx.database.db.select().from(appointments).where(eq(appointments.id, second.id));
+    expect(updatedSecond.status).toBe("no_show");
+    expect(updatedSecond.reservationId).not.toBeNull();
+    expect(await ctx.database.db.select().from(bookingAudit).where(and(eq(bookingAudit.appointmentId, second.id), eq(bookingAudit.action, "no_show")))).toHaveLength(1);
+
+    // Cancelled appointments cannot be marked completed or no_show.
+    expect((await ctx.doctorHandler()(ctx.httpRequest("appointments", "admin", { appointmentId: cancelled.id, status: "completed" }, baseURL, "PATCH"))).status).toBe(409);
+  });
+
+  it("rejects unauthorized actors, disabled staff, bad origins and invalid status values", async () => {
+    const booked = await ctx.service.bookPatient(ctx.credentials.patient, input());
+    for (const role of ["anonymous", "patient"] as const) {
+      expect((await ctx.doctorHandler()(ctx.httpRequest("appointments", role, { appointmentId: booked.id, status: "completed" }, baseURL, "PATCH"))).status).toBe(401);
+    }
+    expect((await ctx.doctorHandler()(ctx.httpRequest("appointments", "admin", { appointmentId: booked.id, status: "completed" }, "https://evil.example", "PATCH"))).status).toBe(403);
+    expect((await ctx.doctorHandler()(ctx.httpRequest("appointments", "admin", { appointmentId: booked.id, status: "cancelled" }, baseURL, "PATCH"))).status).toBe(400);
+
+    await ctx.database.db.update(staffAccess).set({ active: false }).where(eq(staffAccess.userId, ctx.staffId));
+    expect((await ctx.doctorHandler()(ctx.httpRequest("appointments", "staff", { appointmentId: booked.id, status: "no_show" }, baseURL, "PATCH"))).status).toBe(403);
+    expect((await ctx.database.db.select().from(appointments).where(eq(appointments.id, booked.id)))[0].status).toBe("confirmed");
+  });
+});
+
 describe("staff cancellation of clinic-created appointments", () => {
   const value = (id: string) => ({ appointmentId: id, reason: "Patient requested cancellation" });
   it.each(["admin", "staff"])("allows staff to cancel a booking created by %s, with reason and one audit", async (creator) => {
