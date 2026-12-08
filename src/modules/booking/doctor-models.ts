@@ -22,11 +22,16 @@ export const doctorStatusUpdateSchema = z.object({
   status: z.enum(["completed", "no_show"]),
 }).strict();
 
+export const doctorRescheduleSchema = z.object({
+  appointmentId: z.uuid(),
+  startsAt: z.iso.datetime({ offset: true }),
+}).strict();
+
 export type DoctorAppointment = {
   id: string; startsAt: string; endsAt: string; bookedTimezone: string;
   status: "confirmed" | "cancelled" | "completed" | "no_show";
   patientCancellationLate: boolean | null;
-  contact: PatientContact; canCancel: boolean; canManageCancellationDetails: boolean; canUpdateStatus: boolean;
+  contact: PatientContact; canCancel: boolean; canManageCancellationDetails: boolean; canUpdateStatus: boolean; canReschedule: boolean;
   notifications: { channel: "email" | "whatsapp"; event: "booking_created" | "appointment_cancelled"; status: NotificationStatus; attempts: number; errorCode: string | null }[];
   cancellation: { reason: string; rebookingInstruction: string; originalTimeBlocked: boolean; cancelledAt: string } | null;
 };

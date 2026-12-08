@@ -37,7 +37,8 @@ export function createClinicBookingHandler(getService: () => ReturnType<typeof c
 export function createClinicAvailabilityHandler(getService: () => ReturnType<typeof createClinicBookingAvailability>) {
   return async (request: Request) => {
     if (request.method !== "GET") return jsonPrivate({ error: "Method not allowed." }, 405);
-    try { return jsonPrivate(await getService().view(request.headers, new URL(request.url).searchParams.get("date") ?? undefined)); }
+    const params = new URL(request.url).searchParams;
+    try { return jsonPrivate(await getService().view(request.headers, params.get("date") ?? undefined, params.get("excludeAppointmentId") ?? undefined)); }
     catch (error) { return failure(error); }
   };
 }

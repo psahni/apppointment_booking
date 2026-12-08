@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { boolean, check, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
+import { boolean, check, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { patientUser, staffUser } from "./auth";
 import { doctorProfile } from "./clinic";
 import { reservations } from "./scheduling";
@@ -51,8 +51,8 @@ export const bookingAudit = pgTable("booking_audit", {
   actorId: text("actor_id").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
-  unique("booking_audit_creation").on(table.appointmentId, table.action),
-  check("booking_audit_action", sql`${table.action} in ('created', 'cancelled', 'completed', 'no_show')`),
+  uniqueIndex("booking_audit_creation").on(table.appointmentId, table.action).where(sql`${table.action} <> 'rescheduled'`),
+  check("booking_audit_action", sql`${table.action} in ('created', 'cancelled', 'completed', 'no_show', 'rescheduled')`),
   check("booking_audit_actor", sql`${table.actorKind} in ('patient', 'staff')`),
 ]);
 
