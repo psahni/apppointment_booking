@@ -5,8 +5,15 @@ export type EmailSendResult = { status: "accepted" | "failed" | "uncertain" | "s
 export type EmailSender = { send(message: OutgoingEmail): Promise<EmailSendResult> };
 
 export function emailDeliveryEnabled(source: Record<string, string | undefined> = process.env) {
-  // Prefer EMAIL_DELIVERY_ON; honor legacy EMAIL_DELIEVERY_ON only when EMAIL_DELIVERY_ON is unset.
-  return source.EMAIL_DELIVERY_ON === "true" || (source.EMAIL_DELIVERY_ON === undefined && source.EMAIL_DELIEVERY_ON === "true");
+  if (source.LOCAL_AUTH_EMAIL_PREVIEW === "true") return false;
+  // On by default unless explicitly disabled (or legacy EMAIL_DELIEVERY_ON is "false" when EMAIL_DELIVERY_ON is unset).
+  if (source.EMAIL_DELIVERY_ON === "false") return false;
+  if (source.EMAIL_DELIVERY_ON === undefined && source.EMAIL_DELIEVERY_ON === "false") return false;
+  return true;
+}
+
+export function resendDeliveryReady(source: Record<string, string | undefined> = process.env) {
+  return emailDeliveryEnabled(source) && readResendConfig(source) !== null;
 }
 
 export function appointmentEmailRecipient(recipient: string, source: Record<string, string | undefined> = process.env) {

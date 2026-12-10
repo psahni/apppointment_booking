@@ -1,19 +1,40 @@
 import { describe, expect, it, vi } from "vitest";
-import { appointmentEmailRecipient, createResendEmailSender, emailDeliveryEnabled, escapeEmailHtml, readResendConfig } from "@/modules/notifications/email-provider";
+import { appointmentEmailRecipient, createResendEmailSender, emailDeliveryEnabled, escapeEmailHtml, readResendConfig, resendDeliveryReady } from "@/modules/notifications/email-provider";
+import { patientCodesAvailable } from "@/modules/identity/patient-http";
 import { createResendAuthMailer } from "@/platform/resend-auth-mailer";
 
 describe("Resend email provider", () => {
   const message = { to: "patient@example.test", subject: "Appointment confirmed", text: "Confirmed", html: "<p>Confirmed</p>", idempotencyKey: "appointment-booking_created-id" };
+  const baseAuthEnv = {
+    APP_URL: "http://localhost:3000",
+    DATABASE_URL: "postgresql://user:pass@127.0.0.1:54329/db",
+    PATIENT_AUTH_SECRET: "p".repeat(48),
+    STAFF_AUTH_SECRET: "s".repeat(48),
+  };
 
-  it("requires the explicit feature flag and server configuration", () => {
-    expect(emailDeliveryEnabled({})).toBe(false);
-    expect(emailDeliveryEnabled({ EMAIL_DELIVERY_ON: "false" })).toBe(false);
+  it("enables email delivery by default unless local preview or explicit off switch is set", () => {
+    expect(emailDeliveryEnabled({})).toBe(true);
     expect(emailDeliveryEnabled({ EMAIL_DELIVERY_ON: "true" })).toBe(true);
-    // Legacy spelling remains accepted only when EMAIL_DELIVERY_ON is unset.
-    expect(emailDeliveryEnabled({ EMAIL_DELIEVERY_ON: "true" })).toBe(true);
-    expect(emailDeliveryEnabled({ EMAIL_DELIVERY_ON: "false", EMAIL_DELIEVERY_ON: "true" })).toBe(false);
+    expect(emailDeliveryEnabled({ EMAIL_DELIVERY_ON: "false" })).toBe(false);
+    expect(emailDeliveryEnabled({ EMAIL_DELIEVERY_ON: "false" })).toBe(false);
+    expect(emailDeliveryEnabled({ EMAIL_DELIVERY_ON: "true", EMAIL_DELIEVERY_ON: "false" })).toBe(true);
+    expect(emailDeliveryEnabled({ LOCAL_AUTH_EMAIL_PREVIEW: "true" })).toBe(false);
+    expect(emailDeliveryEnabled({ LOCAL_AUTH_EMAIL_PREVIEW: "true", EMAIL_DELIVERY_ON: "true" })).toBe(false);
     expect(readResendConfig({ RESEND_API_KEY: "re_test", EMAIL_FROM: "Clinic <clinic@example.test>" })).toEqual({ apiKey: "re_test", from: "Clinic <clinic@example.test>" });
     expect(readResendConfig({ RESEND_API_KEY: "re_test" })).toBeNull();
+    expect(resendDeliveryReady({ RESEND_API_KEY: "re_test", EMAIL_FROM: "Clinic <clinic@example.test>" })).toBe(true);
+    expect(resendDeliveryReady({ RESEND_API_KEY: "re_test", EMAIL_FROM: "Clinic <clinic@example.test>", LOCAL_AUTH_EMAIL_PREVIEW: "true" })).toBe(false);
+    expect(resendDeliveryReady({ RESEND_API_KEY: "re_test", EMAIL_FROM: "Clinic <clinic@example.test>", EMAIL_DELIVERY_ON: "false" })).toBe(false);
+    expect(resendDeliveryReady({})).toBe(false);
+  });
+
+  it("allows patient OTP requests for real email, local preview, test mode, or demo mode only", () => {
+    expect(patientCodesAvailable(baseAuthEnv)).toBe(false);
+    expect(patientCodesAvailable({ ...baseAuthEnv, RESEND_API_KEY: "re_test", EMAIL_FROM: "Clinic <clinic@example.test>" })).toBe(true);
+    expect(patientCodesAvailable({ ...baseAuthEnv, LOCAL_AUTH_EMAIL_PREVIEW: "true" })).toBe(true);
+    expect(patientCodesAvailable({ ...baseAuthEnv, AUTH_TEST_MODE: "true" })).toBe(true);
+    expect(patientCodesAvailable({ ...baseAuthEnv, RESEND_API_KEY: "re_test", EMAIL_FROM: "Clinic <clinic@example.test>", EMAIL_DELIVERY_ON: "false" })).toBe(false);
+    expect(patientCodesAvailable({ ...baseAuthEnv, RESEND_API_KEY: "re_test" })).toBe(false);
   });
 
   it("routes demo appointment emails to PREVIEW_EMAIL_OVERRIDE only in Vercel Preview when configured", () => {
