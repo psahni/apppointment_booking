@@ -256,3 +256,47 @@ test("real retry endpoint reports disabled channels safely and rejects anonymous
   await expect(page).toHaveURL(/\/appointments$/);
   expect((await page.request.post("/api/admin/appointments/notification/retry", { headers: { origin }, data: payload })).status()).toBe(401);
 });
+
+test("shows expired WhatsApp token warning banner to admin only and clears after a newer accepted reply", async ({ page }) => {
+  await seedClinic();
+
+  await withDatabase(async (db) => {
+    await db.query(
+      `INSERT INTO whatsapp_reply_events (sender_hash, message_kind, conversation_state, status, error_code, created_at)
+       VALUES ('synthetic_sender_hash', 'buttons', 'MAIN_MENU', 'failed', 'META_190', NOW() - INTERVAL '5 minutes')`,
+    );
+  });
+
+  // Admin sees the banner on both /admin/workspace and /admin/appointments.
+  await signInClinic(page, false);
+  const banner = page.getByRole("alert", { name: "WhatsApp access token warning" });
+  await expect(banner).toBeVisible();
+  await expect(banner).toContainText("WhatsApp access token expired");
+  await expect(banner).toContainText("WHATSAPP_ACCESS_TOKEN");
+
+  await page.goto(`/admin/appointments?date=${day()}`);
+  await expect(banner).toBeVisible();
+
+  // Staff must not see the admin-only token banner.
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(page).toHaveURL(/\/admin$/);
+  await signInClinic(page, true);
+  await expect(banner).toHaveCount(0);
+  await page.goto(`/admin/appointments?date=${day()}`);
+  await expect(banner).toHaveCount(0);
+
+  // A newer accepted WhatsApp reply clears the banner automatically for admin.
+  await withDatabase(async (db) => {
+    await db.query(
+      `INSERT INTO whatsapp_reply_events (sender_hash, message_kind, conversation_state, status, error_code, created_at)
+       VALUES ('synthetic_sender_hash', 'buttons', 'MAIN_MENU', 'accepted', NULL, NOW())`,
+    );
+  });
+
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(page).toHaveURL(/\/admin$/);
+  await signInClinic(page, false);
+  await expect(banner).toHaveCount(0);
+  await page.goto(`/admin/appointments?date=${day()}`);
+  await expect(banner).toHaveCount(0);
+});

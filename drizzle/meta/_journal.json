@@ -155,6 +155,13 @@
       "when": 1796904000000,
       "tag": "0021_appointment_reschedule_email",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796990400000,
+      "tag": "0022_whatsapp_reply_events",
+      "breakpoints": true
     }
   ]
 }

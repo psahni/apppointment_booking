@@ -20,6 +20,7 @@ export const test = base.extend<{ resetClinic: void }>({
       await client.query("DELETE FROM whatsapp_conversations");
       await client.query("DELETE FROM whatsapp_webhook_messages");
       await client.query("DELETE FROM whatsapp_patient_links");
+      await client.query("DELETE FROM whatsapp_reply_events");
       await client.query("DELETE FROM patient_auth.session");
       await client.query("DELETE FROM patient_auth.verification");
       await client.query("DELETE FROM patient_auth.maple_demo_verification");
