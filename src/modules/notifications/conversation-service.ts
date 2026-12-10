@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { ApplicationDatabase } from "@/db/connection";
 import { patientSession, patientUser } from "@/db/schema/auth";
 import { appointments, bookingAudit, bookingRequests } from "@/db/schema/booking";
-import { whatsappConversations, whatsappPatientLinks, whatsappWebhookMessages } from "@/db/schema/notifications";
+import { whatsappConversations, whatsappPatientLinks, whatsappReplyEvents, whatsappWebhookMessages } from "@/db/schema/notifications";
 import { readClinicConfiguration } from "@/modules/clinic/repository";
 import { cancellationCooldownUntil, isLateCancellation } from "@/modules/booking/cancellation-policy";
 import { BookingError, type WhatsAppBookingPrincipal } from "@/modules/booking/models";
@@ -632,14 +632,43 @@ export function createWhatsAppConversationService(
     return { state, data, reply, duplicate: false };
   }
 
+  async function recordReplyEvent(
+    senderHash: string,
+    patientUserId: string | undefined,
+    reply: ConversationMessage,
+    conversationState: State,
+    status: "accepted" | "failed",
+    errorCode: string | null,
+  ) {
+    try {
+      await stateDb.insert(whatsappReplyEvents).values({
+        senderHash,
+        patientUserId: patientUserId ?? null,
+        messageKind: reply.type,
+        conversationState,
+        status,
+        errorCode,
+        createdAt: clock(),
+      });
+    } catch {
+      // Reply audit logging must never break webhook handling or mask Meta send errors.
+    }
+  }
+
   async function process(phone: string, messageId: string, incoming: string, options?: { unsupported?: boolean }): Promise<{ state: State; data: Data; reply: ConversationMessage } | null> {
     const senderHash = vault.senderHash(phone);
     // Hold the same sender row until its next state and deduplication receipt commit together.
     const result = await stateDb.transaction((tx) => transition(tx, senderHash, phone, messageId, incoming, clock(), Boolean(options?.unsupported)));
     if (!result) return null;
     const { state, data, reply, duplicate } = result;
-    try { await sender.send(phone, reply); }
-    catch (error) {
+    try {
+      await sender.send(phone, reply);
+      await recordReplyEvent(senderHash, data.patientUserId, reply, state, "accepted", null);
+    } catch (error) {
+      const safeErrorCode = error instanceof MetaConversationSendError
+        ? (error.providerCode !== undefined ? `META_${error.providerCode}` : `HTTP_${error.httpStatus}`)
+        : "NETWORK_OR_TIMEOUT";
+      await recordReplyEvent(senderHash, data.patientUserId, reply, state, "failed", safeErrorCode);
       const code = error instanceof Error && /^META_[A-Z_]+$/.test(error.message) ? error.message : "META_SEND_FAILED";
       const provider = error instanceof MetaConversationSendError
         ? ` http=${error.httpStatus} meta_code=${error.providerCode ?? "unknown"} meta_subcode=${error.providerSubcode ?? "unknown"}`

@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import { patientSession, patientUser } from "@/db/schema/auth";
 import { appointments, bookingAudit } from "@/db/schema/booking";
-import { notifications, whatsappConsents, whatsappPatientLinks } from "@/db/schema/notifications";
+import { notifications, whatsappConsents, whatsappPatientLinks, whatsappReplyEvents } from "@/db/schema/notifications";
 import { createPatientBookingAccess } from "@/modules/booking/access";
 import { createDoctorAppointmentsService } from "@/modules/booking/doctor-appointments";
 import { createPatientCancellationService } from "@/modules/booking/patient-cancellation";
@@ -11,6 +11,8 @@ import { createBookingService } from "@/modules/booking/service";
 import { createWhatsAppConversationService } from "@/modules/notifications/conversation-service";
 import { createWhatsAppDelivery } from "@/modules/notifications/delivery";
 import { whatsappBookingEvents, whatsappCancellationEvents } from "@/modules/notifications/events";
+import { MetaConversationSendError } from "@/modules/notifications/meta-conversation";
+import { readWhatsAppTokenHealth } from "@/modules/notifications/token-health";
 import { createSlotAvailabilityService } from "@/modules/scheduling/slots";
 import { adminEmail, baseURL, configuration, date, doctorInput, input, setupBookingIntegration } from "./booking-fixtures";
 
@@ -662,5 +664,51 @@ describe("WhatsApp conversational booking", () => {
     expect(confirmHandoff?.state).toBe("CONFIRMING_BOOKING");
     expect(confirmHandoff?.reply.body).toContain("front desk");
     expect(await ctx.counts()).toEqual([0, 0, 0, 0]);
+  });
+
+  it("records failed META_190 chat replies for token health and clears automatically after a later accepted reply", async () => {
+    let now = new Date("2026-11-10T10:00:00Z");
+    const testClock = () => now;
+    const waBooking = createBookingService(
+      ctx.database.db,
+      { ...ctx.identity.access, requirePatientAccess: createPatientBookingAccess(ctx.identity.patient) },
+      ctx.protection,
+      testClock,
+      whatsappBookingEvents,
+    );
+    let shouldFail = true;
+    const send = vi.fn(async () => {
+      if (shouldFail) throw new MetaConversationSendError(401, 190, 463);
+    });
+    const flow = createWhatsAppConversationService(
+      ctx.database.db,
+      waBooking,
+      createSlotAvailabilityService(ctx.database.db, testClock),
+      ctx.identity.patient,
+      { send },
+      ctx.protectionKey,
+      testClock,
+    );
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await expect(flow.process("+919876543299", randomUUID(), "Hi")).rejects.toThrow("WHATSAPP_REPLY_FAILED");
+    } finally {
+      warn.mockRestore();
+    }
+
+    const eventsAfterFailure = await ctx.database.db.select().from(whatsappReplyEvents);
+    expect(eventsAfterFailure.some((e) => e.status === "failed" && e.errorCode === "META_190" && e.messageKind === "buttons")).toBe(true);
+    await expect(readWhatsAppTokenHealth(ctx.database.db, {}, now)).resolves.toMatchObject({
+      state: "expired",
+      source: "provider_error",
+      errorCode: "META_190",
+    });
+
+    shouldFail = false;
+    now = new Date("2026-11-10T10:15:00Z");
+    await flow.process("+919876543299", randomUUID(), "Hi");
+
+    await expect(readWhatsAppTokenHealth(ctx.database.db, {}, now)).resolves.toEqual({ state: "ok" });
   });
 });

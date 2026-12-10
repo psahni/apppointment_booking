@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { boolean, check, integer, pgTable, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
+import { boolean, check, index, integer, pgTable, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
 import { patientUser } from "./auth";
 import { appointments } from "./booking";
 
@@ -56,3 +56,20 @@ export const whatsappPatientLinks = pgTable("whatsapp_patient_links", {
   linkHash: text("link_hash").notNull(),
   verifiedAt: timestamp("verified_at", { withTimezone: true }).notNull(),
 });
+
+export type WhatsAppReplyKind = "text" | "buttons" | "list";
+export type WhatsAppReplyStatus = "accepted" | "failed";
+export const whatsappReplyEvents = pgTable("whatsapp_reply_events", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  senderHash: text("sender_hash").notNull(),
+  patientUserId: text("patient_user_id").references(() => patientUser.id, { onDelete: "set null" }),
+  messageKind: text("message_kind").$type<WhatsAppReplyKind>().notNull(),
+  conversationState: text("conversation_state").notNull(),
+  status: text("status").$type<WhatsAppReplyStatus>().notNull(),
+  errorCode: text("error_code"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("whatsapp_reply_events_created_at_idx").on(t.createdAt),
+  check("whatsapp_reply_message_kind", sql`${t.messageKind} in ('text', 'buttons', 'list')`),
+  check("whatsapp_reply_status", sql`${t.status} in ('accepted', 'failed')`),
+]);
