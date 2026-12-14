@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { boolean, check, integer, pgTable, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
+import { boolean, check, index, integer, pgTable, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
 import { patientUser } from "./auth";
 import { appointments } from "./booking";
 
@@ -13,11 +13,12 @@ export const whatsappConsents = pgTable("whatsapp_consents", {
 
 export type NotificationStatus = "pending" | "sending" | "accepted" | "failed" | "uncertain" | "suppressed";
 export type NotificationChannel = "email" | "whatsapp";
+export type NotificationEvent = "booking_created" | "appointment_cancelled" | "appointment_rescheduled";
 export const notifications = pgTable("notifications", {
   id: uuid("id").primaryKey().defaultRandom(),
   channel: text("channel").$type<NotificationChannel>().notNull(),
   appointmentId: uuid("appointment_id").notNull().references(() => appointments.id, { onDelete: "cascade" }),
-  event: text("event").$type<"booking_created" | "appointment_cancelled">().notNull().default("booking_created"),
+  event: text("event").$type<NotificationEvent>().notNull().default("booking_created"),
   status: text("status").$type<NotificationStatus>().notNull().default("pending"),
   attempts: integer("attempts").notNull().default(0),
   startedAt: timestamp("started_at", { withTimezone: true }),
@@ -25,25 +26,15 @@ export const notifications = pgTable("notifications", {
   availableAt: timestamp("available_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   sameDaySlots: text("same_day_slots").array(),
+  previousStartsAt: timestamp("previous_starts_at", { withTimezone: true }),
+  previousTimezone: text("previous_timezone"),
   providerReference: text("provider_reference"),
   errorCode: text("error_code"),
 }, (t) => [unique("notification_appointment_event_channel").on(t.appointmentId, t.event, t.channel),
   check("notification_channel", sql`${t.channel} in ('email', 'whatsapp')`),
-  check("notification_event", sql`${t.event} in ('booking_created', 'appointment_cancelled')`),
+  check("notification_event", sql`${t.event} in ('booking_created', 'appointment_cancelled', 'appointment_rescheduled')`),
   check("notification_status", sql`${t.status} in ('pending', 'sending', 'accepted', 'failed', 'uncertain', 'suppressed')`),
   check("notification_attempt_count", sql`${t.attempts} between 0 and 1000`)]);
-
-// Temporary source-compatible names keep channel consumers explicit while sharing one table.
-export const whatsappNotifications = notifications;
-export const emailNotifications = notifications;
-
-// Local-only preview jobs. No patient contacts or real delivery status are stored here.
-export const localBookingEmails = pgTable("local_booking_emails", {
-  appointmentId: uuid("appointment_id").primaryKey().references(() => appointments.id, { onDelete: "cascade" }),
-  subject: text("subject").notNull(),
-  body: text("body").notNull(),
-  loggedAt: timestamp("logged_at", { withTimezone: true }),
-});
 
 // Sender identifiers are keyed hashes; conversation contents are encrypted by the service.
 export const whatsappConversations = pgTable("whatsapp_conversations", {
@@ -65,3 +56,20 @@ export const whatsappPatientLinks = pgTable("whatsapp_patient_links", {
   linkHash: text("link_hash").notNull(),
   verifiedAt: timestamp("verified_at", { withTimezone: true }).notNull(),
 });
+
+export type WhatsAppReplyKind = "text" | "buttons" | "list";
+export type WhatsAppReplyStatus = "accepted" | "failed";
+export const whatsappReplyEvents = pgTable("whatsapp_reply_events", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  senderHash: text("sender_hash").notNull(),
+  patientUserId: text("patient_user_id").references(() => patientUser.id, { onDelete: "set null" }),
+  messageKind: text("message_kind").$type<WhatsAppReplyKind>().notNull(),
+  conversationState: text("conversation_state").notNull(),
+  status: text("status").$type<WhatsAppReplyStatus>().notNull(),
+  errorCode: text("error_code"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("whatsapp_reply_events_created_at_idx").on(t.createdAt),
+  check("whatsapp_reply_message_kind", sql`${t.messageKind} in ('text', 'buttons', 'list')`),
+  check("whatsapp_reply_status", sql`${t.status} in ('accepted', 'failed')`),
+]);

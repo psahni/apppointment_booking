@@ -4,7 +4,7 @@ import { readAuthEnvironment } from "@/platform/env";
 import { unconfiguredMailer } from "@/platform/mail";
 import { createLocalAuthMailer } from "@/platform/local-auth-mailer";
 import { createResendAuthMailer } from "@/platform/resend-auth-mailer";
-import { emailDeliveryEnabled } from "@/modules/notifications/email-provider";
+import { resendDeliveryReady } from "@/modules/notifications/email-provider";
 import { createIdentity } from "./create-auth";
 import { mapleDemoEnabled, mapleWhatsAppDemoEnabled } from "./maple-demo";
 
@@ -16,7 +16,7 @@ function configuredIdentity(patientDemoMode?: "web" | "whatsapp") {
   const env = readAuthEnvironment();
   const { db } = getDatabase();
   return createIdentity({ db, baseURL: env.APP_URL, patientSecret: env.PATIENT_AUTH_SECRET, staffSecret: env.STAFF_AUTH_SECRET,
-    mailer: emailDeliveryEnabled() ? createResendAuthMailer() : env.LOCAL_AUTH_EMAIL_PREVIEW ? createLocalAuthMailer() : unconfiguredMailer,
+    mailer: env.LOCAL_AUTH_EMAIL_PREVIEW ? createLocalAuthMailer() : resendDeliveryReady() ? createResendAuthMailer() : unconfiguredMailer,
     testMode: env.AUTH_TEST_MODE, patientDemoMode });
 }
 

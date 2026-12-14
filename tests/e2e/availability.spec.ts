@@ -214,9 +214,24 @@ test("a normally closed weekday hides saved break controls until reopened", asyn
   await expect(slots(page)).toHaveCount(8);
 });
 
-test("availability requires sign-in and clinic setup", async ({ page }) => {
+test("availability requires admin access and clinic setup", async ({ page }) => {
   await page.goto("/admin/availability"); await expect(page).toHaveURL(/\/admin$/);
   expect((await page.request.get("/api/admin/availability")).status()).toBe(401);
   await signIn(page); await page.goto("/admin/availability");
   await expect(page.getByRole("heading", { name: "Set up your clinic first", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(page).toHaveURL(/\/admin$/);
+  await page.getByLabel("Email", { exact: true }).fill("staff@example.test");
+  await page.getByRole("button", { name: "Send code", exact: true }).click();
+  await page.getByLabel("Code", { exact: true }).fill("0000");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(/\/admin\/workspace$/);
+  await expect(page.getByRole("link", { name: "Availability", exact: true })).toHaveCount(0);
+  await page.goto("/admin/availability");
+  await expect(page).toHaveURL(/\/admin\/workspace$/);
+  const origin = new URL(page.url()).origin;
+  expect((await page.request.get("/api/admin/availability")).status()).toBe(403);
+  expect((await page.request.put("/api/admin/availability", { headers: { origin }, data: {} })).status()).toBe(403);
+  expect((await page.request.post("/api/admin/availability", { headers: { origin }, data: {} })).status()).toBe(403);
+  expect((await page.request.delete("/api/admin/availability", { headers: { origin }, data: {} })).status()).toBe(403);
 });

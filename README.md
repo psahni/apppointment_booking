@@ -88,23 +88,6 @@ In Vercel, enable `PATIENT_DEMO_MODE=true` for the Maple Clinic preview branch y
 2. Sign out and try another sample patient. Check that the first patient's booking only appears under the first account. Try an incorrect code before the correct code and confirm that it is rejected.
 3. For a WhatsApp regression check, use the existing demo verification process for a new email/number pair. Start another booking from the same number with the same email and check that it goes straight to available dates. Website demo sign-in does not create a WhatsApp link.
 
-## Maple Clinic patient demo (#51)
-
-Use the isolated Maple Clinic Neon preview database with synthetic data. From the PR branch, set `MIGRATION_DATABASE_URL` to that database's migration connection and `MAPLE_DEMO_DATABASE_URL` to a connection for the same database. Run:
-
-```sh
-pnpm db:migrate
-pnpm exec tsx scripts/seed-maple-demo.ts
-```
-
-The setup adds three patient accounts and two staff accounts (`reception@mapleclinic.example` and `staff@mapleclinic.example`). Rerunning it preserves existing accounts and bookings. If the app uses a separate runtime database role, give it access to the new `patient_auth.maple_demo_verification` table using the same privileges as the existing patient verification table.
-
-In Vercel, enable `PATIENT_DEMO_MODE=true` for the Maple Clinic preview branch you are testing. Set `APP_URL` to its HTTPS preview URL and check that `DATABASE_URL` points to the seeded Neon preview database. Redeploy the preview to apply those settings.
-
-1. Open `/login?next=/book`. Pick a sample patient, select **Continue**, enter the displayed code and book with dummy details.
-2. Sign out and try another sample patient. Check that the first patient's booking only appears under the first account. Try an incorrect code before the correct code and confirm that it is rejected.
-3. For a WhatsApp regression check, use the existing demo verification process for a new email/number pair. Start another booking from the same number with the same email and check that it goes straight to available dates. Website demo sign-in does not create a WhatsApp link.
-
 ## Checks
 
 ```sh

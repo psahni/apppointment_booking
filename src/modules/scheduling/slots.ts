@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq, gt, gte, lt, lte } from "drizzle-orm";
+import { and, eq, gt, gte, lt, lte, ne } from "drizzle-orm";
 import type { ApplicationDatabase } from "@/db/connection";
 import { dayOverrides, reservations } from "@/db/schema/scheduling";
 import { readClinicConfiguration } from "@/modules/clinic/repository";
@@ -14,7 +14,7 @@ export type AvailableTimes = {
 
 // Shared read model for booking forms. Occupancy and internal notes never leave it.
 export function createSlotAvailabilityService(db: ApplicationDatabase, clock = () => new Date()) {
-  async function read(selected?: string): Promise<AvailableTimes> {
+  async function read(selected?: string, excludeReservationId?: string): Promise<AvailableTimes> {
     const requestedDate = selected === undefined ? undefined : dateSchema.parse(selected);
     return db.transaction(async (tx) => {
       const now = clock(), config = await readClinicConfiguration(tx);
@@ -38,7 +38,12 @@ export function createSlotAvailabilityService(db: ApplicationDatabase, clock = (
       if (!first) return { ...result, noAvailableDates: true };
       // Read the bounded window in bulk, rather than querying once per closed day.
       const overrides = await tx.select().from(dayOverrides).where(and(eq(dayOverrides.doctorId, 1), gte(dayOverrides.date, first.date), lte(dayOverrides.date, last.date)));
-      const occupied = await tx.select().from(reservations).where(and(eq(reservations.doctorId, 1), lt(reservations.startsAt, last.end), gt(reservations.endsAt, first.start)));
+      const occupied = await tx.select().from(reservations).where(and(
+        eq(reservations.doctorId, 1),
+        lt(reservations.startsAt, last.end),
+        gt(reservations.endsAt, first.start),
+        excludeReservationId ? ne(reservations.id, excludeReservationId) : undefined,
+      ));
       const byDate = new Map(overrides.map((override) => [override.date, override]));
       let empty = result;
       for (const day of days) {

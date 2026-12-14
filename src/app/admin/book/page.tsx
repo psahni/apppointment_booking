@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { isAPIError } from "better-auth/api";
 import { ClinicShell } from "@/components/layout/clinic-shell";
 import { getIdentity } from "@/modules/identity/server";
-import { getClinicBookingAvailability } from "@/modules/booking/clinic-booking-server";
+import { getClinicBookingAvailability } from "@/modules/booking/server";
 import { SignOutButton } from "../sign-out-button";
 import { ClinicBookingForm } from "./clinic-booking-form";
 

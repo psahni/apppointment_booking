@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { ApplicationDatabase } from "@/db/connection";
 import { patientSession, patientUser } from "@/db/schema/auth";
 import { appointments } from "@/db/schema/booking";
-import { whatsappConsents, whatsappNotifications } from "@/db/schema/notifications";
+import { notifications, whatsappConsents } from "@/db/schema/notifications";
 import type { PatientPrincipal } from "@/modules/identity/patient-access";
 
 type Access = { requirePatientAccess(headers: Headers): Promise<PatientPrincipal> };
@@ -20,7 +20,7 @@ export function createWhatsAppConsentHandler(db: ApplicationDatabase, access: Ac
       const { appointmentId } = withdrawal.parse(await request.json());
       const found = await db.transaction(async (tx) => {
         // Serialize with job claims: a completed withdrawal suppresses pending work.
-        const [job] = await tx.select().from(whatsappNotifications).where(and(eq(whatsappNotifications.channel, "whatsapp"), eq(whatsappNotifications.appointmentId, appointmentId))).for("update");
+        const [job] = await tx.select().from(notifications).where(and(eq(notifications.channel, "whatsapp"), eq(notifications.appointmentId, appointmentId))).for("update");
         const [appointment] = await tx.select({ id: appointments.id }).from(appointments).where(and(eq(appointments.id, appointmentId), eq(appointments.patientUserId, patient.userId)));
         if (!appointment) return false;
         // Session may have been revoked while waiting for the notification lock.
@@ -30,7 +30,7 @@ export function createWhatsAppConsentHandler(db: ApplicationDatabase, access: Ac
         if (!current) throw new APIError("UNAUTHORIZED", { message: "Sign in again." });
         const now = new Date();
         await tx.update(whatsappConsents).set({ withdrawn: true, withdrawnAt: now }).where(and(eq(whatsappConsents.appointmentId, appointmentId), eq(whatsappConsents.consented, true), eq(whatsappConsents.withdrawn, false)));
-        if (job?.status === "pending") await tx.update(whatsappNotifications).set({ status: "suppressed", updatedAt: now, errorCode: "CONSENT_WITHDRAWN" }).where(eq(whatsappNotifications.id, job.id));
+        if (job?.status === "pending") await tx.update(notifications).set({ status: "suppressed", updatedAt: now, errorCode: "CONSENT_WITHDRAWN" }).where(eq(notifications.id, job.id));
         return true;
       });
       return found ? respond({ withdrawn: true }) : respond({ error: "Appointment not found." }, 404);

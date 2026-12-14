@@ -3,7 +3,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { isAPIError } from "better-auth/api";
 import { Brand } from "@/components/layout/brand";
-import { getHostedBookingService } from "@/modules/booking/hosted-server";
+import { getHostedBookingService } from "@/modules/booking/server";
 import { cancellationPolicy } from "@/modules/booking/cancellation-policy";
 import { BookingForm } from "./booking-form";
 

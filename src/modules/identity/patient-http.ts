@@ -1,5 +1,8 @@
 import "server-only";
 import { z } from "zod";
+import { readAuthEnvironment } from "@/platform/env";
+import { mapleDemoEnabled } from "./maple-demo";
+import { resendDeliveryReady } from "@/modules/notifications/email-provider";
 
 const email = z.string().trim().toLowerCase().max(254).pipe(z.email());
 const codeRequest = z.object({ email, type: z.literal("sign-in") }).strict();
@@ -7,6 +10,11 @@ const codeSignIn = z.object({ email, otp: z.string().regex(/^(\d{4}|\d{6})$/) })
 const prefix = "/api/auth/patient/";
 const actions = new Set(["email-otp/send-verification-otp", "sign-in/email-otp", "sign-out"]);
 type PatientAuth = { handler(request: Request): Promise<Response> };
+
+export function patientCodesAvailable(source: Record<string, string | undefined> = process.env) {
+  const env = readAuthEnvironment(source);
+  return mapleDemoEnabled(source) || env.AUTH_TEST_MODE || env.LOCAL_AUTH_EMAIL_PREVIEW || resendDeliveryReady(source);
+}
 
 export function createPatientAuthHandler(getPatient: () => PatientAuth, getTrustedOrigin: () => string, codesAvailable = () => true) {
   return async (request: Request): Promise<Response> => {

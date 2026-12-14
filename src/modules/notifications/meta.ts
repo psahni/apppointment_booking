@@ -1,5 +1,6 @@
 import "server-only";
 import { z } from "zod";
+import { sendMetaTemplateMessage } from "./meta-client";
 
 const configSchema = z.object({
   WHATSAPP_ACCESS_TOKEN: z.string().min(1).refine((v) => !/\s/.test(v)),
@@ -27,30 +28,32 @@ export type SendResult = { status: "accepted" | "failed" | "uncertain"; apiMessa
 export type WhatsAppSender = { send(visit: { startsAt: Date; timezone: string }, destination?: { to: string; event: "booking_created" | "appointment_cancelled"; cancellationReason?: string; sameDaySlots?: string[]; bookingUrl?: string }): Promise<SendResult> };
 
 export function createMetaWhatsApp(config: MetaConfig, request: typeof fetch = fetch, timeoutMs = 15_000): WhatsAppSender {
-  return { async send(visit) {
-    const template: { name: string; language: { code: string }; components?: object[] } = { name: config.WHATSAPP_TEMPLATE_NAME, language: { code: config.WHATSAPP_TEMPLATE_LANGUAGE } };
-    if (config.WHATSAPP_TEMPLATE_MODE === "appointment") template.components = [{ type: "body", parameters: [
-      { type: "text", text: new Intl.DateTimeFormat("en-GB", { timeZone: visit.timezone, dateStyle: "medium", timeStyle: "short" }).format(visit.startsAt) },
-      { type: "text", text: visit.timezone },
-    ] }];
-    try {
-      const response = await request(`https://graph.facebook.com/${config.WHATSAPP_API_VERSION}/${config.WHATSAPP_TEST_PHONE_NUMBER_ID}/messages`, {
-        method: "POST", redirect: "error", signal: AbortSignal.timeout(timeoutMs),
-        headers: { Authorization: `Bearer ${config.WHATSAPP_ACCESS_TOKEN}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ messaging_product: "whatsapp", to: config.WHATSAPP_TEST_RECIPIENT.slice(1), type: "template", template }),
-      });
-      const data: unknown = await response.json().catch(() => null);
-      if (response.ok) {
-        const parsed = z.object({ messages: z.array(z.object({ id: z.string().regex(/^[A-Za-z0-9._=+\/-]{1,512}$/) })).min(1) }).safeParse(data);
-        return parsed.success ? { status: "accepted", apiMessageId: parsed.data.messages[0].id } : { status: "uncertain", errorCode: "INVALID_RESPONSE" };
+  const client = {
+    apiVersion: config.WHATSAPP_API_VERSION,
+    phoneNumberId: config.WHATSAPP_TEST_PHONE_NUMBER_ID,
+    accessToken: config.WHATSAPP_ACCESS_TOKEN,
+  };
+  return {
+    async send(visit) {
+      const template: { name: string; language: { code: string }; components?: object[] } = {
+        name: config.WHATSAPP_TEMPLATE_NAME,
+        language: { code: config.WHATSAPP_TEMPLATE_LANGUAGE },
+      };
+      if (config.WHATSAPP_TEMPLATE_MODE === "appointment") {
+        template.components = [{
+          type: "body",
+          parameters: [
+            { type: "text", text: new Intl.DateTimeFormat("en-GB", { timeZone: visit.timezone, dateStyle: "medium", timeStyle: "short" }).format(visit.startsAt) },
+            { type: "text", text: visit.timezone },
+          ],
+        }];
       }
-      const parsed = z.object({ error: z.object({ code: z.number().int().nonnegative() }) }).safeParse(data);
-      const errorCode = parsed.success ? `META_${parsed.data.error.code}` : `HTTP_${response.status}`;
-      // Only an explicit rate-limit rejection is automatically retried. A timeout/5xx
-      // may hide an accepted send; Meta supplies no exactly-once send guarantee here.
-      return response.status >= 400 && response.status < 500
-        ? { status: "failed", errorCode, retryable: response.status === 429 }
-        : { status: "uncertain", errorCode };
-    } catch { return { status: "uncertain", errorCode: "NETWORK_OR_TIMEOUT" }; }
-  } };
+      return sendMetaTemplateMessage(
+        client,
+        { messaging_product: "whatsapp", to: config.WHATSAPP_TEST_RECIPIENT.slice(1), type: "template", template },
+        request,
+        timeoutMs,
+      );
+    },
+  };
 }

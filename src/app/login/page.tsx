@@ -3,11 +3,11 @@ import { ArrowLeft, CalendarDays, ShieldCheck } from "lucide-react";
 import { Brand } from "@/components/layout/brand";
 import { PatientLoginForm } from "./patient-login-form";
 import { patientDestination } from "@/modules/identity/patient-destination";
-import { mapleDemoCode, mapleDemoEnabled, mapleDemoPatients } from "@/modules/identity/maple-demo";
+import { getMapleDemoLoginConfig } from "@/modules/identity/maple-demo";
 
 export default async function PatientLogin({ searchParams }: { searchParams: Promise<{ next?: string | string[] }> }) {
   const destination = patientDestination((await searchParams).next);
-  const demo = mapleDemoEnabled() ? { accounts: mapleDemoPatients, code: mapleDemoCode } : undefined;
+  const demo = getMapleDemoLoginConfig();
   return <main className="mx-auto flex min-h-screen max-w-6xl flex-col px-5 py-6 sm:px-8">
     <header className="flex items-center justify-between gap-4"><Brand /><Link href="/" className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-primary"><ArrowLeft aria-hidden="true" className="size-3.5" />Back to home</Link></header>
     <div className="grid flex-1 items-center gap-7 py-6 md:grid-cols-[1.1fr_1fr] md:gap-20 md:py-16">
