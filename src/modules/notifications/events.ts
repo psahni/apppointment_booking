@@ -6,7 +6,7 @@ import { notifications, whatsappConsents } from "@/db/schema/notifications";
 import { dayOverrides, reservations } from "@/db/schema/scheduling";
 import { readClinicConfiguration } from "@/modules/clinic/repository";
 import { clinicDate, dayBounds, generateSlotChoices } from "@/modules/scheduling/engine";
-import { emailDeliveryEnabled } from "./email-provider";
+import { appointmentEmailQueueEnabled } from "./email-provider";
 
 async function computeSameDaySlots(tx: BookingTransaction, startsAt: Date, at: Date): Promise<string[]> {
   const config = await readClinicConfiguration(tx);
@@ -74,7 +74,7 @@ export const whatsappCancellationEvents: BookingCancellationEvents = {
 
 export const emailBookingEvents: BookingEvents = {
   async created(tx, event) {
-    if (!emailDeliveryEnabled()) return;
+    if (!appointmentEmailQueueEnabled()) return;
     await tx.insert(notifications).values({
       channel: "email",
       appointmentId: event.appointmentId,
@@ -88,7 +88,7 @@ export const emailBookingEvents: BookingEvents = {
 export const emailCancellationEvents: BookingCancellationEvents = {
   async cancelled(tx, event) {
     // Patient self-cancellations do not queue a cancellation email; staff cancellations do.
-    if (event.patientUserId || !emailDeliveryEnabled()) return;
+    if (event.patientUserId || !appointmentEmailQueueEnabled()) return;
     const [appointment] = await tx
       .select({ startsAt: appointments.startsAt, cancelledByStaffId: appointments.cancelledByStaffId })
       .from(appointments)
@@ -105,7 +105,7 @@ export const emailCancellationEvents: BookingCancellationEvents = {
     });
   },
   async rescheduled(tx, event) {
-    if (!emailDeliveryEnabled()) return;
+    if (!appointmentEmailQueueEnabled()) return;
     await tx.insert(notifications).values({
       channel: "email",
       appointmentId: event.appointmentId,
