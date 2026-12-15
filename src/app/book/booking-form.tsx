@@ -98,7 +98,7 @@ export function BookingForm({ initial }: { initial: View }) {
       <h2 id="times-title" className="flex items-center gap-2 text-lg font-semibold"><CalendarDays aria-hidden="true" className="size-5 text-primary" />Choose a time</h2>
       <form className="mt-5 flex max-w-md flex-wrap items-end gap-3" onSubmit={(event) => { event.preventDefault(); if (!locked) { setSelected(null); setStep("choose"); setError(""); void loadTimes(date); } }}>
         <div className="min-w-0 flex-1"><label htmlFor="booking-date" className="text-sm font-medium">Appointment date</label><input id="booking-date" type="date" required min={availability.today} max={availability.lastDate} value={date} onChange={(event) => { setDate(event.target.value); setSelected(null); setStep("choose"); setError(""); }} disabled={locked} className="ui-input" /></div>
-        <Button variant="outline" disabled={locked || !date}>{pending === "times" ? "Loading…" : "Show times"}</Button>
+        <Button variant="outline" loading={pending === "times"} disabled={locked || !date}>{pending === "times" ? "Loading…" : "Show times"}</Button>
       </form>
       {timesError && <p role="alert" className="mt-4 text-sm text-red-800">{timesError}</p>}
       {availability.noAvailableDates ? <p role="status" className="ui-hint mt-5 rounded-lg bg-muted p-4">No appointments are available within the booking window. Please check again later or contact the clinic.</p> : date !== availability.date ? <p className="ui-hint mt-5">Select Show times to load this date.</p> : <>

@@ -559,6 +559,25 @@
   .calendar-detail::backdrop { background: #183b3726; }
   .booking-dialog::backdrop,
   .booking-review::backdrop { background: #183b374d; }
+  .ui-progress-bar {
+    width: 85%;
+    animation: ui-progress-sweep 2.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+  .ui-skeleton {
+    background: linear-gradient(90deg, var(--muted) 25%, var(--border) 50%, var(--muted) 75%);
+    background-size: 200% 100%;
+    animation: ui-skeleton-shimmer 1.5s ease-in-out infinite;
+  }
+}
+@keyframes ui-progress-sweep {
+  0% { width: 8%; }
+  35% { width: 58%; }
+  70% { width: 80%; }
+  100% { width: 92%; }
+}
+@keyframes ui-skeleton-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }

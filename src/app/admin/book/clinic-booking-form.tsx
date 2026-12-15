@@ -90,7 +90,7 @@ export function ClinicBookingForm({ initial }: { initial: AvailableTimes }) {
       <h2 id="clinic-times-title" className="text-lg font-semibold">Choose a time</h2>
       <form className="mt-4 flex flex-wrap items-end gap-3" onSubmit={(event) => { event.preventDefault(); if (!locked) void loadTimes(date); }}>
         <label className="min-w-0 text-sm font-medium">Appointment date<input type="date" required min={view.today} max={view.lastDate} value={date} disabled={locked} onChange={(event) => { setDate(event.target.value); setSelected(null); setReviewing(false); setError(""); }} className="ui-input block" /></label>
-        <Button variant="outline" disabled={locked || !date}>{pending === "times" ? "Loading…" : "Show times"}</Button>
+        <Button variant="outline" loading={pending === "times"} disabled={locked || !date}>{pending === "times" ? "Loading…" : "Show times"}</Button>
       </form>
       {view.noAvailableDates ? <p role="status" className="ui-hint mt-5">No appointments are available within the booking window. Choose a date to check again.</p> : date !== view.date ? <p className="ui-hint mt-5">Select Show times to load this date.</p> : <>
         <p className="mt-5 text-sm font-medium">{dateLabel(view.date)}</p>
@@ -104,7 +104,7 @@ export function ClinicBookingForm({ initial }: { initial: AvailableTimes }) {
       {reviewing ? <>
         <dl className="mt-5 space-y-3 text-sm"><div><dt className="text-muted-foreground">Name</dt><dd className="break-words">{name}</dd></div><div><dt className="text-muted-foreground">Email</dt><dd className="break-all">{email}</dd></div><div><dt className="text-muted-foreground">Phone number</dt><dd>{phone}</dd></div></dl>
         <p className="ui-hint mt-5">The time is booked only after confirmation. Availability is checked again when you confirm.</p>
-        <div className="mt-5 flex flex-wrap gap-3"><Button type="button" disabled={!!pending || accessDenied} onClick={() => void confirm()}>{pending === "confirm" ? "Confirming…" : uncertain ? "Retry confirmation" : "Confirm booking"}</Button><Button type="button" variant="outline" disabled={locked} onClick={() => { setReviewing(false); setError(""); }}>Edit details</Button></div>
+        <div className="mt-5 flex flex-wrap gap-3"><Button type="button" loading={pending === "confirm"} disabled={!!pending || accessDenied} onClick={() => void confirm()}>{pending === "confirm" ? "Confirming…" : uncertain ? "Retry confirmation" : "Confirm booking"}</Button><Button type="button" variant="outline" disabled={locked} onClick={() => { setReviewing(false); setError(""); }}>Edit details</Button></div>
         {uncertain && <Link href={agenda} className="mt-4 inline-block text-sm text-primary underline">Check daily agenda</Link>}
       </> : <form onSubmit={review} noValidate className="mt-5 space-y-4">
         <div><label htmlFor="clinic-patient-name" className="text-sm font-medium">Patient name</label><input id="clinic-patient-name" autoComplete="off" maxLength={100} value={name} onChange={(event) => setName(event.target.value)} disabled={locked} className="ui-input" /></div>

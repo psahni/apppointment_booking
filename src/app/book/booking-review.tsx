@@ -43,7 +43,7 @@ export function BookingReview(props: Props) {
     <section aria-labelledby="review-cancellation-policy" className="mt-4"><h3 id="review-cancellation-policy" className="text-sm font-semibold">Cancellation policy</h3><p className="ui-hint mt-2 text-xs">{cancellationPolicy} {rebookingPolicy}</p></section>
     {open && error && <p role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
     {signInRequired && <Link href="/login?next=/book" className="mt-4 block text-sm font-medium text-primary underline">Sign in again to book</Link>}
-    <div aria-busy={pending} className="mt-5 space-y-3"><Button type="button" onClick={onConfirm} disabled={pending || signInRequired} className="w-full">{pending ? "Confirming…" : uncertain ? "Retry confirmation" : "Confirm booking"}</Button><Button type="button" variant="outline" className="w-full" disabled={locked} onClick={onEdit}>Edit details</Button></div>
+    <div aria-busy={pending} className="mt-5 space-y-3"><Button type="button" onClick={onConfirm} loading={pending} disabled={signInRequired} className="w-full">{pending ? "Confirming…" : uncertain ? "Retry confirmation" : "Confirm booking"}</Button><Button type="button" variant="outline" className="w-full" disabled={locked} onClick={onEdit}>Edit details</Button></div>
     {uncertain && <Link href="/appointments" className="mt-4 block text-center text-sm text-primary underline">Check My appointments</Link>}
   </dialog>;
 }

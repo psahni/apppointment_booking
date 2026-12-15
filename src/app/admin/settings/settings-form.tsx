@@ -109,7 +109,7 @@ export function SettingsForm({ initial, timezones }: { initial: ClinicConfigurat
         </section>
         {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
         {notice && <p role="status" className="rounded-lg border bg-muted p-3 text-sm text-primary">{notice}</p>}
-        <Button type="submit" className="w-full sm:w-auto">{pending ? "Saving…" : "Save settings"}</Button>
+        <Button type="submit" loading={pending} className="w-full sm:w-auto">{pending ? "Saving…" : "Save settings"}</Button>
       </fieldset>
     </form>
   );

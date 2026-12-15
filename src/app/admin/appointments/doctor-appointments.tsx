@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useSyncExternalStore, useTransition, type KeyboardEvent } from "react";
 import { useRouter } from "next/navigation";
 import { RefreshCw } from "lucide-react";
+import { startNavigationProgress } from "@/components/layout/navigation-progress";
 import { Button } from "@/components/ui/button";
 import type { AppointmentTab, DoctorAppointmentsView } from "@/modules/booking/doctor-models";
 import { AppointmentStatusActions } from "./appointment-status-actions";
@@ -35,8 +36,8 @@ export function DoctorAppointments({ initial, selectedTab }: { initial: DoctorAp
   }
   return <div className="max-w-5xl space-y-5">
     <div className="ui-panel flex flex-wrap items-end justify-between gap-4">
-      <form method="get" className="flex flex-wrap items-end gap-3"><input type="hidden" name="status" value={selectedTab} /><label className="block text-sm font-medium">Appointment date<input name="date" aria-label="Appointment date" type="date" required defaultValue={initial.date} key={initial.date} min="0001-01-01" max="9999-12-31" className="ui-input mt-2 block" /></label><Button type="submit">Show appointments</Button></form>
-      <Button type="button" variant="outline" onClick={() => startTransition(() => router.refresh())} disabled={!hydrated || refreshing}><RefreshCw aria-hidden="true" className="size-4" />{refreshing ? "Refreshing…" : "Refresh appointments"}</Button>
+      <form method="get" onSubmit={() => startNavigationProgress()} className="flex flex-wrap items-end gap-3"><input type="hidden" name="status" value={selectedTab} /><label className="block text-sm font-medium">Appointment date<input name="date" aria-label="Appointment date" type="date" required defaultValue={initial.date} key={initial.date} min="0001-01-01" max="9999-12-31" className="ui-input mt-2 block" /></label><Button type="submit">Show appointments</Button></form>
+      <Button type="button" variant="outline" aria-busy={refreshing || undefined} onClick={() => startTransition(() => router.refresh())} disabled={!hydrated || refreshing}><RefreshCw aria-hidden="true" className={`size-4 ${refreshing ? "animate-spin" : ""}`} />{refreshing ? "Refreshing…" : "Refresh appointments"}</Button>
       <p className="w-full text-xs text-muted-foreground">Clinic timezone: {initial.timezone}. Cancelled visits appear in the Cancelled tab on their original appointment date.</p>
     </div>
     <nav role="tablist" aria-busy={!hydrated} aria-label="Appointment status" onKeyDown={switchTab} className="flex flex-wrap gap-1 border-b pb-1">
