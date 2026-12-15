@@ -6,7 +6,7 @@ import { notifications, whatsappConsents, type NotificationChannel, type Notific
 import type { ContactProtection } from "@/modules/booking/contact-protection";
 import { readClinicConfiguration } from "@/modules/clinic/repository";
 import { clinicDate } from "@/modules/scheduling/engine";
-import { appointmentEmailRecipient, emailDeliveryEnabled, escapeEmailHtml, type EmailSender } from "./email-provider";
+import { appointmentEmailQueueEnabled, appointmentEmailRecipient, escapeEmailHtml, type EmailSender } from "./email-provider";
 import { logWhatsAppFailure, type WhatsAppFailureLogger } from "./logging";
 import type { WhatsAppSender } from "./meta";
 
@@ -203,7 +203,7 @@ export function createEmailDelivery(
   report: FailureReporter = reportEmailFailure,
 ) {
   async function dispatch(appointmentId?: string, event?: NotificationEvent): Promise<boolean> {
-    if (!emailDeliveryEnabled(source)) return false;
+    if (!appointmentEmailQueueEnabled(source)) return false;
     return dispatchNotification(db, {
       channel: "email",
       appointmentId,

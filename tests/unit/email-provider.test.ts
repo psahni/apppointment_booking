@@ -1,6 +1,10 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { appointmentEmailRecipient, createResendEmailSender, emailDeliveryEnabled, escapeEmailHtml, readResendConfig, resendDeliveryReady } from "@/modules/notifications/email-provider";
+import { appointmentEmailQueueEnabled, appointmentEmailRecipient, createResendEmailSender, emailDeliveryEnabled, escapeEmailHtml, localEmailPreviewEnabled, readResendConfig, resendDeliveryReady } from "@/modules/notifications/email-provider";
 import { patientCodesAvailable } from "@/modules/identity/patient-http";
+import { createLocalPreviewEmailSender } from "@/platform/local-auth-mailer";
 import { createResendAuthMailer } from "@/platform/resend-auth-mailer";
 
 describe("Resend email provider", () => {
@@ -86,5 +90,31 @@ describe("Resend email provider", () => {
     const request = vi.fn<typeof fetch>().mockResolvedValue(new Response("private provider response", { status: 401 }));
     const mailer = createResendAuthMailer({ EMAIL_DELIVERY_ON: "true", RESEND_API_KEY: "re_synthetic", EMAIL_FROM: "Clinic <clinic@example.test>" }, request);
     await expect(mailer.sendPatientLoginCode({ email: "patient@example.test", code: "123456" })).rejects.toThrow("Email delivery failed. Please request a new code and try again.");
+  });
+
+  it("enables local appointment email preview only on localhost in development/test and logs to email-preview.log", async () => {
+    expect(localEmailPreviewEnabled({ LOCAL_AUTH_EMAIL_PREVIEW: "true", APP_URL: "http://localhost:3000" })).toBe(true);
+    expect(localEmailPreviewEnabled({ LOCAL_AUTH_EMAIL_PREVIEW: "true", APP_URL: "https://preview.example.test" })).toBe(false);
+    expect(localEmailPreviewEnabled({ LOCAL_AUTH_EMAIL_PREVIEW: "true", APP_URL: "http://localhost:3000", NODE_ENV: "production" })).toBe(false);
+    expect(localEmailPreviewEnabled({ LOCAL_AUTH_EMAIL_PREVIEW: "true", APP_URL: "http://localhost:3000", VERCEL_ENV: "preview" })).toBe(false);
+    expect(appointmentEmailQueueEnabled({ LOCAL_AUTH_EMAIL_PREVIEW: "true", APP_URL: "http://localhost:3000" })).toBe(true);
+    expect(appointmentEmailQueueEnabled({ EMAIL_DELIVERY_ON: "false", APP_URL: "http://localhost:3000" })).toBe(false);
+
+    const dir = await mkdtemp(join(tmpdir(), "nuvortiq-email-preview-"));
+    try {
+      const sender = createLocalPreviewEmailSender(dir);
+      await expect(sender.send(message)).resolves.toEqual({ status: "suppressed", errorCode: "LOCAL_EMAIL_PREVIEW" });
+      const logged = JSON.parse((await readFile(join(dir, "email-preview.log"), "utf8")).trim());
+      expect(logged).toMatchObject({
+        event: "appointment_email_simulated",
+        delivery: "simulated email — not sent",
+        to: message.to,
+        subject: message.subject,
+        body: message.text,
+        idempotencyKey: message.idempotencyKey,
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

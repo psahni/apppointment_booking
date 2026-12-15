@@ -6,7 +6,8 @@ import { notifications, type NotificationChannel, type NotificationEvent } from 
 import { createContactProtection } from "@/modules/booking/contact-protection";
 import type { BookingReceipt } from "@/modules/booking/models";
 import { createEmailDelivery, createWhatsAppDelivery } from "./delivery";
-import { createResendEmailSender, emailDeliveryEnabled } from "./email-provider";
+import { appointmentEmailQueueEnabled, createResendEmailSender, localEmailPreviewEnabled } from "./email-provider";
+import { createLocalPreviewEmailSender } from "@/platform/local-auth-mailer";
 import { logWhatsAppFailure, type WhatsAppFailureLogger } from "./logging";
 import { createMetaWhatsApp, readWhatsAppConfig, type MetaConfig, type WhatsAppSender } from "./meta";
 import { createMetaCancellationSender, readConversationMetaConfig } from "./meta-conversation";
@@ -52,12 +53,13 @@ export function createPostNotificationDispatcher(
   const bookingWhatsApp = createPostBookingWhatsApp(getDatabase, source, undefined, report, clock);
 
   async function dispatchEmail(appointmentId: string, event: NotificationEvent) {
-    if (!emailDeliveryEnabled(source)) return;
+    if (!appointmentEmailQueueEnabled(source)) return;
     try {
       const appUrl = source.APP_URL ?? "http://localhost:3000";
+      const sender = localEmailPreviewEnabled(source) ? createLocalPreviewEmailSender() : createResendEmailSender(source);
       await createEmailDelivery(
         getDatabase(),
-        createResendEmailSender(source),
+        sender,
         createContactProtection(source.BOOKING_DATA_KEY),
         appUrl,
         source,

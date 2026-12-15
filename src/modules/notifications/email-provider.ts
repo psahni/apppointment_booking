@@ -1,4 +1,5 @@
 import "server-only";
+import { resolveTestAuthMode } from "@/modules/identity/test-mode";
 
 export type OutgoingEmail = { to: string; subject: string; text: string; html: string; idempotencyKey?: string };
 export type EmailSendResult = { status: "accepted" | "failed" | "uncertain" | "suppressed"; providerMessageId?: string; errorCode?: string; retryable?: boolean };
@@ -10,6 +11,22 @@ export function emailDeliveryEnabled(source: Record<string, string | undefined> 
   if (source.EMAIL_DELIVERY_ON === "false") return false;
   if (source.EMAIL_DELIVERY_ON === undefined && source.EMAIL_DELIEVERY_ON === "false") return false;
   return true;
+}
+
+export function localEmailPreviewEnabled(source: Record<string, string | undefined> = process.env) {
+  if (source.LOCAL_AUTH_EMAIL_PREVIEW !== "true") return false;
+  if (source.VERCEL_ENV === "production" || source.VERCEL_ENV === "preview") return false;
+  const runtime = source.NODE_ENV ?? process.env.NODE_ENV ?? "development";
+  if (!["development", "test"].includes(runtime)) return false;
+  try {
+    return resolveTestAuthMode(true, source.APP_URL ?? "http://localhost:3000");
+  } catch {
+    return false;
+  }
+}
+
+export function appointmentEmailQueueEnabled(source: Record<string, string | undefined> = process.env) {
+  return emailDeliveryEnabled(source) || localEmailPreviewEnabled(source);
 }
 
 export function resendDeliveryReady(source: Record<string, string | undefined> = process.env) {
