@@ -32,10 +32,10 @@ export function AppointmentStatusActions({ id }: { id: string }) {
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Button type="button" variant="outline" className="h-9 px-3 text-xs" disabled={busy !== null} onClick={() => update("completed")}>
+      <Button type="button" variant="outline" className="h-9 px-3 text-xs" loading={busy === "completed"} disabled={busy !== null} onClick={() => update("completed")}>
         {busy === "completed" ? "Saving…" : "Mark completed"}
       </Button>
-      <Button type="button" variant="outline" className="h-9 px-3 text-xs" disabled={busy !== null} onClick={() => update("no_show")}>
+      <Button type="button" variant="outline" className="h-9 px-3 text-xs" loading={busy === "no_show"} disabled={busy !== null} onClick={() => update("no_show")}>
         {busy === "no_show" ? "Saving…" : "Mark no-show"}
       </Button>
       {error && <span role="alert" className="text-xs text-red-800">{error}</span>}

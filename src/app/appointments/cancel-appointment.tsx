@@ -62,7 +62,7 @@ export function CancelAppointment({ id, date, time, timezone }: Props) {
       {signInRequired && <Link href="/login" className="mt-4 block text-sm text-primary underline">Sign in again</Link>}
       <div className="mt-6 flex flex-wrap gap-3" aria-busy={pending}>
         <Button type="button" variant="outline" disabled={pending} onClick={close}>{uncertain ? "Close" : "Keep appointment"}</Button>
-        <Button type="button" disabled={pending || signInRequired} onClick={() => void cancel()} className="border-red-700 bg-red-700 text-white hover:bg-red-800">{pending ? "Cancelling…" : error ? "Retry cancellation" : "Cancel appointment"}</Button>
+        <Button type="button" loading={pending} disabled={signInRequired} onClick={() => void cancel()} className="border-red-700 bg-red-700 text-white hover:bg-red-800">{pending ? "Cancelling…" : error ? "Retry cancellation" : "Cancel appointment"}</Button>
       </div>
     </dialog>
   </>;
