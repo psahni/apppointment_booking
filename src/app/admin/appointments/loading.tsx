@@ -1,5 +1,5 @@
 import { PageSkeleton } from "@/components/ui/page-skeleton";
 
-export default function AdminLoading() {
+export default function Loading() {
   return <PageSkeleton variant="admin" />;
 }
