@@ -76,7 +76,7 @@ export function DoctorCancellation({ id, name, date, time, timezone, canManageDe
         <p id={`doctor-cancel-help-${id}`} className="ui-hint">The cancelled visit will stay in the Cancelled tab. {canManageDetails ? "Rebooking instructions do not reserve a time." : "The appointment time will be released."} A WhatsApp notice with same-day slots is attempted only for a verified number with active consent. A cancellation email is queued when Resend email delivery is enabled.</p>
         {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
         {accessDenied && <Link href="/admin" className="block text-sm text-primary underline">Sign in again</Link>}
-        <div className="flex flex-wrap gap-3 pt-2"><Button type="button" variant="outline" disabled={pending} onClick={close}>{uncertain ? "Close and refresh" : "Keep appointment"}</Button><Button type="submit" disabled={pending || accessDenied} className="border-red-700 bg-red-700 text-white hover:bg-red-800">{pending ? "Cancelling…" : error ? "Retry cancellation" : "Cancel appointment"}</Button></div>
+        <div className="flex flex-wrap gap-3 pt-2"><Button type="button" variant="outline" disabled={pending} onClick={close}>{uncertain ? "Close and refresh" : "Keep appointment"}</Button><Button type="submit" loading={pending} disabled={accessDenied} className="border-red-700 bg-red-700 text-white hover:bg-red-800">{pending ? "Cancelling…" : error ? "Retry cancellation" : "Cancel appointment"}</Button></div>
       </form>
     </dialog>
   </>;

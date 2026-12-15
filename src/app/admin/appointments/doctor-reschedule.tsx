@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
+import { startNavigationProgress } from "@/components/layout/navigation-progress";
 import { Button } from "@/components/ui/button";
 import type { AvailableTimes } from "@/modules/scheduling/slots";
 import type { SlotChoice } from "@/modules/scheduling/engine";
@@ -92,6 +93,7 @@ export function DoctorReschedule({
         throw new Error(typeof result.error === "string" ? result.error : "Unable to reschedule appointment.");
       }
       setOpen(false);
+      startNavigationProgress();
       router.push(`/admin/appointments?date=${encodeURIComponent(date)}`);
       router.refresh();
     } catch (cause) {
@@ -148,7 +150,7 @@ export function DoctorReschedule({
               className="ui-input mt-1.5 block"
             />
           </label>
-          <Button type="submit" variant="outline" disabled={busy !== null || !date}>
+          <Button type="submit" variant="outline" loading={busy === "load"} disabled={busy !== null || !date}>
             {busy === "load" ? "Loading…" : "Show times"}
           </Button>
         </form>
@@ -189,7 +191,7 @@ export function DoctorReschedule({
           <Button type="button" variant="outline" disabled={busy === "save"} onClick={closeDialog}>
             Keep current time
           </Button>
-          <Button type="button" disabled={!selected || busy !== null} onClick={confirm}>
+          <Button type="button" loading={busy === "save"} disabled={!selected || busy !== null} onClick={confirm}>
             {busy === "save" ? "Rescheduling…" : "Confirm reschedule"}
           </Button>
         </div>
