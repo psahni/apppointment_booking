@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="980" viewBox="0 0 1320 980" role="img" aria-labelledby="title description">
+<title id="title">Issue #71 — Dynamic Patient WhatsApp Delivery Flow</title>
+<desc id="description">Minimalistic Excalidraw-style flow showing how consented web bookings save encrypted contacts in PostgreSQL, then route WhatsApp notifications either to a non-production test recipient or dynamically to the patient's verified E.164 phone number.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1 L 8 5 L 1 9" fill="none" stroke="context-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></marker></defs>
+<rect width="100%" height="100%" fill="#F8FAF9" />
+<g font-family="Comic Sans MS, Chalkboard SE, Segoe Print, sans-serif">
+<text x="56" y="34" fill="#176F64" font-size="14" text-anchor="start"><tspan x="56" dy="14">NUVORTIQ  /  ISSUE #71 FEATURE PLAN</tspan></text>
+<text x="56" y="62" fill="#183B37" font-size="32" text-anchor="start"><tspan x="56" dy="32">Dynamic Patient WhatsApp Delivery</tspan></text>
+<text x="56" y="108" fill="#687D78" font-size="17" text-anchor="start"><tspan x="56" dy="17">How consented web bookings safely route to the patient's own WhatsApp number.</tspan></text>
+<rect x="56" y="150" width="1208" height="158" rx="16" fill="#F1F7F4" stroke="#C8DAD2" stroke-width="1.6" />
+<path d="M 74 152 Q 660.0 149 1246 151" fill="none" stroke="#C8DAD2" stroke-width="0.65" opacity="0.35" />
+<text x="78" y="164" fill="#176F64" font-size="13" text-anchor="start"><tspan x="78" dy="13">1. BOOKING SAVED (ONE POSTGRESQL TRANSACTION)</tspan></text>
+<rect x="78" y="194" width="342" height="92" rx="16" fill="#FFFFFF" stroke="#176F64" stroke-width="1.6" />
+<path d="M 96 196 Q 249.0 193 402 195" fill="none" stroke="#176F64" stroke-width="0.65" opacity="0.35" />
+<ellipse cx="108" cy="230" rx="17" ry="17" fill="#E5F6ED" stroke="#176F64" stroke-width="1.4" />
+<text x="108" y="219" fill="#176F64" font-size="17" text-anchor="middle"><tspan x="108" dy="17">A</tspan></text>
+<text x="136" y="208" fill="#183B37" font-size="18" text-anchor="start"><tspan x="136" dy="18">Patient books on /book</tspan></text>
+<text x="136" y="238" fill="#687D78" font-size="14" text-anchor="start"><tspan x="136" dy="14">Enters name, phone &amp; ticks</tspan><tspan x="136" dy="19.3">WhatsApp updates consent.</tspan></text>
+<rect x="489" y="194" width="342" height="92" rx="16" fill="#FFFFFF" stroke="#176F64" stroke-width="1.6" />
+<path d="M 507 196 Q 660.0 193 813 195" fill="none" stroke="#176F64" stroke-width="0.65" opacity="0.35" />
+<ellipse cx="519" cy="230" rx="17" ry="17" fill="#E5F6ED" stroke="#176F64" stroke-width="1.4" />
+<text x="519" y="219" fill="#176F64" font-size="17" text-anchor="middle"><tspan x="519" dy="17">B</tspan></text>
+<text x="547" y="208" fill="#183B37" font-size="18" text-anchor="start"><tspan x="547" dy="18">Encrypt contact details</tspan></text>
+<text x="547" y="238" fill="#687D78" font-size="14" text-anchor="start"><tspan x="547" dy="14">AES-256-GCM (BOOKING_DATA_KEY)</tspan><tspan x="547" dy="19.3">stored in contact_ciphertext.</tspan></text>
+<rect x="900" y="194" width="342" height="92" rx="16" fill="#FFFFFF" stroke="#176F64" stroke-width="1.6" />
+<path d="M 918 196 Q 1071.0 193 1224 195" fill="none" stroke="#176F64" stroke-width="0.65" opacity="0.35" />
+<ellipse cx="930" cy="230" rx="17" ry="17" fill="#E5F6ED" stroke="#176F64" stroke-width="1.4" />
+<text x="930" y="219" fill="#176F64" font-size="17" text-anchor="middle"><tspan x="930" dy="17">C</tspan></text>
+<text x="958" y="208" fill="#183B37" font-size="18" text-anchor="start"><tspan x="958" dy="18">Commit &amp; queue notice</tspan></text>
+<text x="958" y="238" fill="#687D78" font-size="14" text-anchor="start"><tspan x="958" dy="14">Saves appointment + pending</tspan><tspan x="958" dy="19.3">WhatsApp notification row.</tspan></text>
+<polyline points="426,240 482,240" fill="none" stroke="#176F64" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)" />
+<polyline points="837,240 893,240" fill="none" stroke="#176F64" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)" />
+<polyline points="660,308 660,350" fill="none" stroke="#176F64" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)" />
+<rect x="400" y="356" width="520" height="86" rx="16" fill="#183B37" stroke="#183B37" stroke-width="1.6" />
+<path d="M 418 358 Q 660.0 355 902 357" fill="none" stroke="#183B37" stroke-width="0.65" opacity="0.35" />
+<text x="660" y="372" fill="#FFFFFF" font-size="19" text-anchor="middle"><tspan x="660" dy="19">2. Post-Commit Dispatcher (outside DB transaction)</tspan></text>
+<text x="660" y="406" fill="#C8DAD2" font-size="14" text-anchor="middle"><tspan x="660" dy="14">Checks WHATSAPP_ENABLED &amp; WHATSAPP_RECIPIENT_MODE</tspan></text>
+<polyline points="530,442 530,468 246,468 246,494" fill="none" stroke="#176F64" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)" />
+<text x="262" y="446" fill="#176F64" font-size="14" text-anchor="start"><tspan x="262" dy="14">mode = &quot;test&quot; (default)</tspan></text>
+<polyline points="790,442 790,468 868,468 868,494" fill="none" stroke="#176F64" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)" />
+<text x="806" y="446" fill="#176F64" font-size="14" text-anchor="start"><tspan x="806" dy="14">mode = &quot;dynamic&quot;</tspan></text>
+<rect x="56" y="500" width="380" height="408" rx="16" fill="#F8FAF9" stroke="#C8DAD2" stroke-width="1.6" stroke-dasharray="8 6" />
+<text x="78" y="516" fill="#687D78" font-size="13" text-anchor="start"><tspan x="78" dy="13">MODE = &quot;test&quot; (PHASE 1 DEFAULT)</tspan></text>
+<rect x="78" y="548" width="336" height="104" rx="16" fill="#FFFFFF" stroke="#176F64" stroke-width="1.6" />
+<path d="M 96 550 Q 246.0 547 396 549" fill="none" stroke="#176F64" stroke-width="0.65" opacity="0.35" />
+<text x="98" y="564" fill="#183B37" font-size="18" text-anchor="start"><tspan x="98" dy="18">Non-production only</tspan></text>
+<text x="98" y="594" fill="#687D78" font-size="14" text-anchor="start"><tspan x="98" dy="14">Allowed in dev, test &amp; Preview.</tspan><tspan x="98" dy="19.3">Blocked in production.</tspan></text>
+<polyline points="246,654 246,688" fill="none" stroke="#176F64" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)" />
+<rect x="78" y="694" width="336" height="108" rx="16" fill="#E5F6ED" stroke="#176F64" stroke-width="1.6" />
+<path d="M 96 696 Q 246.0 693 396 695" fill="none" stroke="#176F64" stroke-width="0.65" opacity="0.35" />
+<text x="98" y="710" fill="#176F64" font-size="18" text-anchor="start"><tspan x="98" dy="18">Send to fixed test number</tspan></text>
+<text x="98" y="740" fill="#183B37" font-size="13" text-anchor="start"><tspan x="98" dy="13">Sender: WHATSAPP_TEST_PHONE_NUMBER_ID</tspan><tspan x="98" dy="17.9">To: WHATSAPP_TEST_RECIPIENT</tspan></text>
+<text x="78" y="824" fill="#865719" font-size="14" text-anchor="start"><tspan x="78" dy="14">Safe default: existing local/Preview</tspan><tspan x="78" dy="19.3">setups never text real patients.</tspan></text>
+<rect x="472" y="500" width="792" height="408" rx="16" fill="#F1F7F4" stroke="#C8DAD2" stroke-width="1.6" />
+<path d="M 490 502 Q 868.0 499 1246 501" fill="none" stroke="#C8DAD2" stroke-width="0.65" opacity="0.35" />
+<text x="494" y="516" fill="#176F64" font-size="13" text-anchor="start"><tspan x="494" dy="13">MODE = &quot;dynamic&quot; (LIVE PHASE 2 — DEV, PREVIEW &amp; PRODUCTION)</tspan></text>
+<rect x="494" y="548" width="342" height="104" rx="16" fill="#FFFFFF" stroke="#176F64" stroke-width="1.6" />
+<path d="M 512 550 Q 665.0 547 818 549" fill="none" stroke="#176F64" stroke-width="0.65" opacity="0.35" />
+<ellipse cx="524" cy="584" rx="17" ry="17" fill="#E5F6ED" stroke="#176F64" stroke-width="1.4" />
+<text x="524" y="573" fill="#176F64" font-size="17" text-anchor="middle"><tspan x="524" dy="17">3</tspan></text>
+<text x="552" y="562" fill="#183B37" font-size="18" text-anchor="start"><tspan x="552" dy="18">Recheck consent &amp; decrypt</tspan></text>
+<text x="552" y="592" fill="#687D78" font-size="14" text-anchor="start"><tspan x="552" dy="14">Verify consent is active.</tspan><tspan x="552" dy="19.3">Decrypt phone via BOOKING_DATA_KEY.</tspan></text>
+<polyline points="840,600 886,600" fill="none" stroke="#B57B1B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5" />
+<rect x="890" y="548" width="352" height="104" rx="16" fill="#FFF8EB" stroke="#D9A74A" stroke-width="1.6" />
+<path d="M 908 550 Q 1066.0 547 1224 549" fill="none" stroke="#D9A74A" stroke-width="0.65" opacity="0.35" />
+<text x="910" y="562" fill="#865719" font-size="17" text-anchor="start"><tspan x="910" dy="17">Optional non-prod safety override</tspan></text>
+<text x="910" y="592" fill="#865719" font-size="13" text-anchor="start"><tspan x="910" dy="13">If WHATSAPP_TEST_RECIPIENT is set:</tspan><tspan x="910" dy="17.9">• dev/preview -&gt; redirect to test recipient</tspan><tspan x="910" dy="17.9">• production -&gt; reject config (fail closed)</tspan></text>
+<polyline points="665,654 665,704" fill="none" stroke="#176F64" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)" />
+<rect x="494" y="710" width="342" height="106" rx="16" fill="#FFFFFF" stroke="#176F64" stroke-width="1.6" />
+<path d="M 512 712 Q 665.0 709 818 711" fill="none" stroke="#176F64" stroke-width="0.65" opacity="0.35" />
+<ellipse cx="524" cy="748" rx="17" ry="17" fill="#E5F6ED" stroke="#176F64" stroke-width="1.4" />
+<text x="524" y="737" fill="#176F64" font-size="17" text-anchor="middle"><tspan x="524" dy="17">4</tspan></text>
+<text x="552" y="726" fill="#183B37" font-size="18" text-anchor="start"><tspan x="552" dy="18">Valid E.164 phone?</tspan></text>
+<text x="552" y="756" fill="#687D78" font-size="14" text-anchor="start"><tspan x="552" dy="14">Must start with +countrycode</tspan><tspan x="552" dy="19.3">(7–15 digits, e.g. +919876543210).</tspan></text>
+<polyline points="838,742 864,742 864,728 886,728" fill="none" stroke="#176F64" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)" />
+<text x="844" y="706" fill="#176F64" font-size="14" text-anchor="start"><tspan x="844" dy="14">Yes</tspan></text>
+<rect x="890" y="682" width="352" height="96" rx="16" fill="#E5F6ED" stroke="#176F64" stroke-width="1.6" />
+<path d="M 908 684 Q 1066.0 681 1224 683" fill="none" stroke="#176F64" stroke-width="0.65" opacity="0.35" />
+<text x="910" y="696" fill="#176F64" font-size="18" text-anchor="start"><tspan x="910" dy="18">Send via Meta Cloud API</tspan></text>
+<text x="910" y="726" fill="#183B37" font-size="14" text-anchor="start"><tspan x="910" dy="14">From: WHATSAPP_PHONE_NUMBER_ID</tspan><tspan x="910" dy="19.3">To: patient phone -&gt; mark accepted</tspan></text>
+<polyline points="838,784 864,784 864,842 886,842" fill="none" stroke="#923B50" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)" />
+<text x="846" y="794" fill="#923B50" font-size="14" text-anchor="start"><tspan x="846" dy="14">No</tspan></text>
+<rect x="890" y="794" width="352" height="96" rx="16" fill="#FBE8EC" stroke="#D4A4B1" stroke-width="1.6" />
+<path d="M 908 796 Q 1066.0 793 1224 795" fill="none" stroke="#D4A4B1" stroke-width="0.65" opacity="0.35" />
+<text x="910" y="808" fill="#923B50" font-size="18" text-anchor="start"><tspan x="910" dy="18">Skip Meta &amp; mark failed</tspan></text>
+<text x="910" y="838" fill="#923B50" font-size="13" text-anchor="start"><tspan x="910" dy="13">Code: INVALID_WHATSAPP_RECIPIENT</tspan><tspan x="910" dy="17.9">Booking stays confirmed (never rolled back).</tspan></text>
+<text x="56" y="936" fill="#687D78" font-size="14" text-anchor="start"><tspan x="56" dy="14">Guardrails: Meta API calls always run outside DB transactions  •  Provider errors never cancel bookings  •  Phones &amp; tokens are never logged.</tspan></text>
+</g>
+</svg>
