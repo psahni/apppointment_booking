@@ -10,7 +10,7 @@ import { cancellationPolicy, rebookingPolicy } from "@/modules/booking/cancellat
 type Props = {
   open: boolean; locked: boolean; pending: boolean; uncertain: boolean; signInRequired: boolean;
   visit: { date: string; time: string } | null; timezone: string;
-  name: string; email: string; phone: string; whatsappConsent: boolean; error: string;
+  name: string; email: string; phone: string; whatsappConsent: boolean; whatsappDynamicRecipient?: boolean; error: string;
   onClose: () => void; onEdit: () => void; onConfirm: () => void;
 };
 
@@ -23,7 +23,7 @@ function keepFocus(event: KeyboardEvent<HTMLDialogElement>) {
 }
 
 export function BookingReview(props: Props) {
-  const { open, locked, pending, uncertain, signInRequired, visit, timezone, name, email, phone, whatsappConsent, error, onClose, onEdit, onConfirm } = props;
+  const { open, locked, pending, uncertain, signInRequired, visit, timezone, name, email, phone, whatsappConsent, whatsappDynamicRecipient = false, error, onClose, onEdit, onConfirm } = props;
   const panel = useRef<HTMLDialogElement>(null), heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     const dialog = panel.current;
@@ -38,7 +38,7 @@ export function BookingReview(props: Props) {
     <div className="flex items-start justify-between gap-4"><h2 id="booking-review-title" ref={heading} tabIndex={-1} className="text-xl font-semibold tracking-tight">Review your appointment</h2><Button type="button" variant="outline" size="sm" aria-label="Close review" disabled={locked} onClick={onClose}><X aria-hidden="true" /></Button></div>
     {visit && <div className="my-5 rounded-lg bg-muted p-4 text-sm"><p className="font-medium">{visit.date}</p><p className="mt-2">{visit.time}</p><p className="mt-1 text-xs text-muted-foreground">{timezone}</p></div>}
     <dl className="space-y-4 text-sm"><div><dt className="text-muted-foreground">Name</dt><dd className="mt-1 break-words font-medium">{name}</dd></div><div><dt className="text-muted-foreground">Verified email</dt><dd className="mt-1 break-all">{email}</dd></div><div><dt className="text-muted-foreground">Phone number</dt><dd className="mt-1">{phone}</dd></div></dl>
-    <p className="ui-hint mt-4 text-xs">WhatsApp notifications: {whatsappConsent ? "Consent given (test recipient only)" : "Not requested"}</p>
+    <p className="ui-hint mt-4 text-xs">WhatsApp notifications: {whatsappConsent ? (whatsappDynamicRecipient ? "Consent given" : "Consent given (test recipient only)") : "Not requested"}</p>
     <p id="booking-review-help" className="ui-hint mt-5 text-xs">Your time is booked only after confirmation. Availability is checked again when you confirm.</p>
     <section aria-labelledby="review-cancellation-policy" className="mt-4"><h3 id="review-cancellation-policy" className="text-sm font-semibold">Cancellation policy</h3><p className="ui-hint mt-2 text-xs">{cancellationPolicy} {rebookingPolicy}</p></section>
     {open && error && <p role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>}

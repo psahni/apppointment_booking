@@ -8,7 +8,7 @@ import { readClinicConfiguration } from "@/modules/clinic/repository";
 import { clinicDate } from "@/modules/scheduling/engine";
 import { appointmentEmailQueueEnabled, appointmentEmailRecipient, escapeEmailHtml, type EmailSender } from "./email-provider";
 import { logWhatsAppFailure, type WhatsAppFailureLogger } from "./logging";
-import type { WhatsAppSender } from "./meta";
+import { isE164Phone, type WhatsAppSender } from "./meta";
 
 type WhatsAppNotificationEvent = "booking_created" | "appointment_cancelled";
 type NotificationRow = typeof notifications.$inferSelect;
@@ -155,11 +155,22 @@ export function createWhatsAppDelivery(
         if (job.event === "appointment_cancelled" && !recipientForAppointment) {
           return { status: "failed", errorCode: "RECIPIENT_UNAVAILABLE" };
         }
-        try {
-          const to = job.event === "appointment_cancelled" ? await recipientForAppointment!(job.appointmentId) : undefined;
-          if (job.event === "appointment_cancelled" && !to) {
-            return { status: "failed", errorCode: "RECIPIENT_UNAVAILABLE" };
+        let to: string | undefined;
+        if (recipientForAppointment) {
+          try {
+            const resolved = await recipientForAppointment(job.appointmentId);
+            if (!resolved) {
+              return { status: "failed", errorCode: job.event === "appointment_cancelled" ? "RECIPIENT_UNAVAILABLE" : "INVALID_WHATSAPP_RECIPIENT", retryable: false };
+            }
+            if (job.event === "booking_created" && !isE164Phone(resolved)) {
+              return { status: "failed", errorCode: "INVALID_WHATSAPP_RECIPIENT", retryable: false };
+            }
+            to = resolved;
+          } catch {
+            return { status: "failed", errorCode: "RECIPIENT_UNAVAILABLE", retryable: false };
           }
+        }
+        try {
           const result = await sender.send(visit, to ? {
             to,
             event: job.event === "appointment_cancelled" ? "appointment_cancelled" : "booking_created",

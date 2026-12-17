@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="960" viewBox="0 0 1320 960" role="img" aria-labelledby="title description">
+<title id="title">Issue #83 — Multiple Visit Types &amp; Durations Flow</title>
+<desc id="description">Minimalistic Excalidraw-style diagram showing admin visit-type configuration, selection across web/receptionist/WhatsApp booking surfaces, dynamic slot calculation, PostgreSQL non-overlap booking transaction, and historical snapshot safety.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1 L 8 5 L 1 9" fill="none" stroke="context-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></marker></defs>
+<rect width="100%" height="100%" fill="#F8FAF9" />
+<g font-family="Comic Sans MS, Chalkboard SE, Segoe Print, sans-serif">
+<text x="56" y="34" fill="#176F64" font-size="14" text-anchor="start"><tspan x="56" dy="14">NUVORTIQ  /  ISSUE #83 FEATURE PLAN</tspan></text>
+<text x="56" y="62" fill="#183B37" font-size="32" text-anchor="start"><tspan x="56" dy="32">Multiple Visit Types &amp; Durations</tspan></text>
+<text x="56" y="108" fill="#687D78" font-size="17" text-anchor="start"><tspan x="56" dy="17">Different appointment lengths share one clinic schedule — still zero double-bookings.</tspan></text>
+<rect x="56" y="150" width="1208" height="162" rx="16" fill="#F1F7F4" stroke="#C8DAD2" stroke-width="1.6" />
+<path d="M 74 152 Q 660.0 149 1246 151" fill="none" stroke="#C8DAD2" stroke-width="0.65" opacity="0.35" />
+<text x="78" y="164" fill="#176F64" font-size="13" text-anchor="start"><tspan x="78" dy="13">1. ADMIN CONFIGURES VISIT TYPES (/admin/settings  -&gt;  visit_types TABLE)</tspan></text>
+<rect x="78" y="196" width="320" height="94" rx="16" fill="#FFFFFF" stroke="#176F64" stroke-width="1.6" />
+<path d="M 96 198 Q 238.0 195 380 197" fill="none" stroke="#176F64" stroke-width="0.65" opacity="0.35" />
+<text x="98" y="210" fill="#183B37" font-size="17" text-anchor="start"><tspan x="98" dy="17">New Consultation  (Default)</tspan></text>
+<text x="98" y="240" fill="#687D78" font-size="14" text-anchor="start"><tspan x="98" dy="14">30 min  •  Fee label: ₹1,500</tspan><tspan x="98" dy="19.3">Active  •  Order: 1</tspan></text>
+<rect x="422" y="196" width="320" height="94" rx="16" fill="#FFFFFF" stroke="#176F64" stroke-width="1.6" />
+<path d="M 440 198 Q 582.0 195 724 197" fill="none" stroke="#176F64" stroke-width="0.65" opacity="0.35" />
+<text x="442" y="210" fill="#183B37" font-size="17" text-anchor="start"><tspan x="442" dy="17">Follow-up Visit</tspan></text>
+<text x="442" y="240" fill="#687D78" font-size="14" text-anchor="start"><tspan x="442" dy="14">15 min  •  Fee label: ₹800</tspan><tspan x="442" dy="19.3">Active  •  Order: 2</tspan></text>
+<rect x="766" y="196" width="320" height="94" rx="16" fill="#FFFFFF" stroke="#176F64" stroke-width="1.6" />
+<path d="M 784 198 Q 926.0 195 1068 197" fill="none" stroke="#176F64" stroke-width="0.65" opacity="0.35" />
+<text x="786" y="210" fill="#183B37" font-size="17" text-anchor="start"><tspan x="786" dy="17">Minor Procedure</tspan></text>
+<text x="786" y="240" fill="#687D78" font-size="14" text-anchor="start"><tspan x="786" dy="14">45 min  •  Fee label: ₹2,500</tspan><tspan x="786" dy="19.3">Active  •  Order: 3</tspan></text>
+<rect x="1106" y="196" width="138" height="94" rx="16" fill="#FFF8EB" stroke="#D9A74A" stroke-width="1.6" />
+<path d="M 1124 198 Q 1175.0 195 1226 197" fill="none" stroke="#D9A74A" stroke-width="0.65" opacity="0.35" />
+<text x="1118" y="210" fill="#865719" font-size="15" text-anchor="start"><tspan x="1118" dy="15">Guardrail</tspan></text>
+<text x="1118" y="236" fill="#865719" font-size="13" text-anchor="start"><tspan x="1118" dy="13">Always &gt;= 1</tspan><tspan x="1118" dy="17.9">active type.</tspan><tspan x="1118" dy="17.9">Admin-only.</tspan></text>
+<polyline points="660,312 660,352" fill="none" stroke="#176F64" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)" />
+<rect x="56" y="358" width="1208" height="144" rx="16" fill="#F8FAF9" stroke="#C8DAD2" stroke-width="1.6" stroke-dasharray="8 6" />
+<text x="78" y="372" fill="#176F64" font-size="13" text-anchor="start"><tspan x="78" dy="13">2. BOOKING SURFACES SELECT A VISIT TYPE  (AUTO-SKIPPED IF ONLY 1 ACTIVE TYPE EXISTS)</tspan></text>
+<rect x="78" y="402" width="364" height="78" rx="16" fill="#FFFFFF" stroke="#176F64" stroke-width="1.6" />
+<path d="M 96 404 Q 260.0 401 424 403" fill="none" stroke="#176F64" stroke-width="0.65" opacity="0.35" />
+<ellipse cx="108" cy="441" rx="17" ry="17" fill="#E5F6ED" stroke="#176F64" stroke-width="1.4" />
+<text x="108" y="430" fill="#176F64" font-size="17" text-anchor="middle"><tspan x="108" dy="17">1</tspan></text>
+<text x="136" y="414" fill="#183B37" font-size="17" text-anchor="start"><tspan x="136" dy="17">Patient Web (/book)</tspan></text>
+<text x="136" y="442" fill="#687D78" font-size="14" text-anchor="start"><tspan x="136" dy="14">Pick visit type -&gt; see fitting slots.</tspan></text>
+<rect x="478" y="402" width="364" height="78" rx="16" fill="#FFFFFF" stroke="#176F64" stroke-width="1.6" />
+<path d="M 496 404 Q 660.0 401 824 403" fill="none" stroke="#176F64" stroke-width="0.65" opacity="0.35" />
+<ellipse cx="508" cy="441" rx="17" ry="17" fill="#E5F6ED" stroke="#176F64" stroke-width="1.4" />
+<text x="508" y="430" fill="#176F64" font-size="17" text-anchor="middle"><tspan x="508" dy="17">2</tspan></text>
+<text x="536" y="414" fill="#183B37" font-size="17" text-anchor="start"><tspan x="536" dy="17">Receptionist (/admin/book)</tspan></text>
+<text x="536" y="442" fill="#687D78" font-size="14" text-anchor="start"><tspan x="536" dy="14">Staff chooses visit type for caller.</tspan></text>
+<rect x="878" y="402" width="364" height="78" rx="16" fill="#FFFFFF" stroke="#176F64" stroke-width="1.6" />
+<path d="M 896 404 Q 1060.0 401 1224 403" fill="none" stroke="#176F64" stroke-width="0.65" opacity="0.35" />
+<ellipse cx="908" cy="441" rx="17" ry="17" fill="#E5F6ED" stroke="#176F64" stroke-width="1.4" />
+<text x="908" y="430" fill="#176F64" font-size="17" text-anchor="middle"><tspan x="908" dy="17">3</tspan></text>
+<text x="936" y="414" fill="#183B37" font-size="17" text-anchor="start"><tspan x="936" dy="17">WhatsApp Chat (Optional)</tspan></text>
+<text x="936" y="442" fill="#687D78" font-size="14" text-anchor="start"><tspan x="936" dy="14">Quick list pick before date step.</tspan></text>
+<polyline points="660,502 660,544" fill="none" stroke="#176F64" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)" />
+<text x="676" y="512" fill="#176F64" font-size="14" text-anchor="start"><tspan x="676" dy="14">passes visitTypeId (or uses active default)</tspan></text>
+<rect x="56" y="550" width="580" height="174" rx="16" fill="#183B37" stroke="#183B37" stroke-width="1.6" />
+<path d="M 74 552 Q 346.0 549 618 551" fill="none" stroke="#183B37" stroke-width="0.65" opacity="0.35" />
+<text x="78" y="568" fill="#FFFFFF" font-size="20" text-anchor="start"><tspan x="78" dy="20">3. Shared Availability Engine</tspan></text>
+<text x="78" y="604" fill="#D8EAE4" font-size="14" text-anchor="start"><tspan x="78" dy="14">• Uses chosen visit type's durationMinutes + clinic buffers</tspan><tspan x="78" dy="19.3">• Checks weekly hours, day overrides, breaks &amp; lead time</tspan><tspan x="78" dy="19.3">• Only returns start times where the full visit + buffers fit</tspan><tspan x="78" dy="19.3">  around existing UTC reservations (e.g. 15m fits, 45m skipped)</tspan></text>
+<polyline points="638,637 682,637" fill="none" stroke="#176F64" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)" />
+<rect x="688" y="550" width="576" height="174" rx="16" fill="#F1F7F4" stroke="#176F64" stroke-width="1.6" />
+<path d="M 706 552 Q 976.0 549 1246 551" fill="none" stroke="#176F64" stroke-width="0.65" opacity="0.35" />
+<text x="710" y="568" fill="#183B37" font-size="20" text-anchor="start"><tspan x="710" dy="20">4. Atomic Booking Transaction (PostgreSQL)</tspan></text>
+<text x="710" y="604" fill="#183B37" font-size="14" text-anchor="start"><tspan x="710" dy="14">• Locks doctor_profile row (prevents concurrent race)</tspan><tspan x="710" dy="19.3">• Verifies visitTypeId exists and is_active = true</tspan><tspan x="710" dy="19.3">• Inserts reservation -&gt; protected by 0003 GiST non-overlap</tspan><tspan x="710" dy="19.3">• Snapshots visit_type_id, visit_type_name &amp; duration_minutes</tspan></text>
+<polyline points="976,724 976,766" fill="none" stroke="#176F64" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)" />
+<rect x="56" y="772" width="680" height="122" rx="16" fill="#E5F6ED" stroke="#176F64" stroke-width="1.6" />
+<path d="M 74 774 Q 396.0 771 718 773" fill="none" stroke="#176F64" stroke-width="0.65" opacity="0.35" />
+<text x="78" y="788" fill="#176F64" font-size="19" text-anchor="start"><tspan x="78" dy="19">5. Visible Everywhere</tspan></text>
+<text x="78" y="822" fill="#183B37" font-size="14" text-anchor="start"><tspan x="78" dy="14">Visit type name &amp; duration show on: booking confirmation receipt,</tspan><tspan x="78" dy="19.3">/appointments, /admin/appointments (Daily Agenda), /admin/calendar,</tspan><tspan x="78" dy="19.3">reschedule flows, and confirmation / cancellation / reschedule emails.</tspan></text>
+<rect x="760" y="772" width="504" height="122" rx="16" fill="#FFF8EB" stroke="#D9A74A" stroke-width="1.6" />
+<path d="M 778 774 Q 1012.0 771 1246 773" fill="none" stroke="#D9A74A" stroke-width="0.65" opacity="0.35" />
+<text x="782" y="788" fill="#865719" font-size="19" text-anchor="start"><tspan x="782" dy="19">Historical Safety (Snapshot)</tspan></text>
+<text x="782" y="822" fill="#865719" font-size="14" text-anchor="start"><tspan x="782" dy="14">If the doctor later renames, changes duration, or</tspan><tspan x="782" dy="19.3">deactivates a visit type, past &amp; existing booked</tspan><tspan x="782" dy="19.3">appointments keep their original name and length.</tspan></text>
+<text x="56" y="918" fill="#687D78" font-size="14" text-anchor="start"><tspan x="56" dy="14">Guardrails: Single-doctor MVP  •  Fee label is display-only (no payments)  •  Preserves 0003 reservation_no_overlap GiST exclusion constraint.</tspan></text>
+</g>
+</svg>
