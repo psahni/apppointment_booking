@@ -14,9 +14,11 @@
 ## 1. Problem & Goal (In Plain English)
 
 Right now, the clinic can only set **one** appointment duration in `doctor_profile` (for example, 20 minutes for every visit). Almost every real specialist clinic needs multiple appointment lengths — such as:
-- **New Consultation** — 30 min *(e.g. ₹1,500)*
-- **Follow-up Visit** — 15 min *(e.g. ₹800)*
-- **Minor Procedure** — 45 min *(e.g. ₹2,500)*
+- **New Consultation** — 30 min *(optional fee label, e.g. `₹500`)*
+- **Follow-up Visit** — 15 min *(optional fee label, e.g. `Free (within 7 days)`)*
+- **Minor Procedure** — 45 min *(optional fee label, or left blank)*
+
+*(Patients still book for free and pay in person at the clinic — there is no online payment or checkout in #83.)*
 
 **Goal of #83:**  
 Let the doctor define multiple visit types with their own durations and optional display fee labels, calculate fitting slots automatically for whichever type is selected, and display the visit type clearly everywhere — while keeping the single-doctor simplicity and zero-double-booking database guarantees.
@@ -87,7 +89,9 @@ Let the doctor define multiple visit types with their own durations and optional
 - **Slot engine (`src/modules/scheduling/engine.ts` & `slots.ts`):**
   - `slots.read(date, excludeReservationId?, visitTypeId?)` loads active `visit_types` alongside clinic config.
   - Resolves the requested `visitTypeId` (or falls back to the active default when omitted; returns a clear `400/404` if an unknown or inactive `visitTypeId` is explicitly requested).
-  - Passes an effective config with `durationMinutes = selectedVisitType.durationMinutes` into `generateSlots` / `generateSlotChoices` so slot spacing and overlap checks match the selected duration.
+  - **Slot start-time stepping rule (confirmed):**
+    - When the clinic has **only 1 active visit type**, keep today's exact stepping (`bufferBefore + duration + bufferAfter`) so existing single-duration schedules behave unchanged.
+    - When the clinic has **multiple active visit types**, evaluate candidate start times on a **15-minute grid** (falling back to the visit's own duration for any visit type shorter than 15 minutes), checking each candidate's full `duration + buffers` against clinic hours, breaks, and existing UTC `reservations`. This prevents wasted free windows (e.g., a 45-min procedure still fits cleanly inside a free `11:00–12:00` hour after earlier 15-min and 30-min bookings) while guaranteeing zero overlaps.
   - Returns the active `visitTypes` list and `selectedVisitTypeId` in the availability response so UI surfaces stay in sync.
 - **Shared booking service (`src/modules/booking/service.ts`):**
   - Accepts optional `visitTypeId` (defaults to the active default visit type if omitted).
