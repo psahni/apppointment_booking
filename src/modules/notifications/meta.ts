@@ -1,8 +1,8 @@
 import "server-only";
 import { z } from "zod";
+import { E164_PHONE_REGEX } from "@/modules/booking/models";
 import { sendMetaTemplateMessage } from "./meta-client";
 
-const E164_PHONE_REGEX = /^\+[1-9]\d{6,14}$/;
 export function isE164Phone(value: string): boolean {
   return E164_PHONE_REGEX.test(value);
 }

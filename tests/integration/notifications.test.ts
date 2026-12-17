@@ -303,15 +303,25 @@ describe("WhatsApp Phase 2 dynamic patient recipients", () => {
     });
   });
 
-  it("keeps the booking confirmed and safely marks non-E.164 phone numbers without calling Meta or logging the phone", async () => {
+  it("rejects non-E.164 phone numbers at booking time when WhatsApp consent is checked, and still handles legacy non-E.164 rows safely at dispatch", async () => {
     const report = vi.fn();
     const send = vi.fn();
     const after = createPostBookingWhatsApp(() => ctx.database.db, dynamicEnv(), () => ({ send }), report, ctx.clock);
     const handler = createPatientBookingHandler(enabledService, () => baseURL, after);
-    const response = await handler(ctx.httpRequest("bookings", "patient", { ...input(), phone: "9876543210", whatsappConsent: true }));
-    expect(response.status).toBe(200);
-    const { receipt } = await response.json();
-    expect(receipt.status).toBe("confirmed");
+
+    // New booking without +countrycode + whatsappConsent=true is rejected upfront with 400.
+    const rejected = await handler(ctx.httpRequest("bookings", "patient", { ...input(), phone: "9876543210", whatsappConsent: true }));
+    expect(rejected.status).toBe(400);
+    expect(await rejected.json()).toMatchObject({ error: expect.stringContaining("country code") });
+    expect(await ctx.counts()).toEqual([0, 0, 0, 0]);
+    expect(send).not.toHaveBeenCalled();
+
+    // Defensive dispatch guard: a pre-existing appointment with a legacy non-E.164 phone stays confirmed and marks failed without calling Meta.
+    const receipt = await enabledService().bookPatient(ctx.credentials.patient, { ...input(), phone: "+91 98765 00111", whatsappConsent: true });
+    await ctx.database.db.update(appointments)
+      .set({ contactCiphertext: ctx.protection.encrypt(receipt.id, { name: "Legacy Patient", email: adminEmail, phone: "9876543210" }) })
+      .where(eq(appointments.id, receipt.id));
+    await after(receipt);
     expect(await ctx.counts()).toEqual([1, 1, 1, 1]);
     expect(send).not.toHaveBeenCalled();
     expect((await jobs()).find((job) => job.appointmentId === receipt.id)).toMatchObject({

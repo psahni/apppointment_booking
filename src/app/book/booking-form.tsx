@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { CalendarDays, Check, Clock3 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { patientBookingSchema, type BookingReceipt } from "@/modules/booking/models";
+import { patientBookingDetailsSchema, WHATSAPP_PHONE_REQUIRED_MESSAGE, type BookingReceipt } from "@/modules/booking/models";
 import type { AvailableTimes } from "@/modules/scheduling/slots";
 import { BookingReview } from "./booking-review";
 import { BookingDetails } from "./booking-details";
@@ -55,8 +55,12 @@ export function BookingForm({ initial, whatsappDynamicRecipient = false }: { ini
   }
   function review(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (locked || !selected) return;
-    const contact = patientBookingSchema.pick({ name: true, phone: true }).safeParse({ name, phone });
-    if (!contact.success) { setError("Enter your name and a phone number with 7–15 digits."); return; }
+    const contact = patientBookingDetailsSchema.safeParse({ name, phone, whatsappConsent });
+    if (!contact.success) {
+      const whatsappIssue = contact.error.issues.find((issue) => issue.message === WHATSAPP_PHONE_REQUIRED_MESSAGE);
+      setError(whatsappIssue ? WHATSAPP_PHONE_REQUIRED_MESSAGE : "Enter your name and a phone number with 7–15 digits.");
+      return;
+    }
     setName(contact.data.name); setPhone(contact.data.phone); setError(""); setStep("review");
   }
   async function confirm() {

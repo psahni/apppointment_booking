@@ -162,7 +162,6 @@ async function signInAndBook(browser, { baseUrl, logPath, email, name, phone, ve
       const detailsDialog = page.getByRole("dialog", { name: "Your details", exact: true });
       await detailsDialog.waitFor({ state: "visible", timeout: 10_000 });
       await detailsDialog.getByLabel(/full name/i).fill(name);
-      await detailsDialog.getByLabel(/phone number/i).fill(phone);
       await detailsDialog.locator("input[type='checkbox']").check();
 
       if (verifyLiveCopy) {
@@ -170,8 +169,17 @@ async function signInAndBook(browser, { baseUrl, logPath, email, name, phone, ve
         if (!detailsText.includes("Include your country code") || detailsText.includes("registered test recipient")) {
           throw new Error(`Expected live dynamic WhatsApp consent copy in details dialog, got: ${detailsText}`);
         }
+        // Verify missing country code is blocked inline on /book before review/confirm.
+        await detailsDialog.getByLabel(/phone number/i).fill("9876543210");
+        await detailsDialog.getByRole("button", { name: /review booking/i }).click();
+        const alertText = await detailsDialog.getByRole("alert").innerText();
+        if (!alertText.includes("Include your country code")) {
+          throw new Error(`Expected country-code validation error for non-E.164 phone, got: ${alertText}`);
+        }
+        console.log("Verified inline country-code validation blocked non-E.164 phone on /book:", alertText);
       }
 
+      await detailsDialog.getByLabel(/phone number/i).fill(phone);
       await detailsDialog.getByRole("button", { name: /review booking/i }).click();
       const reviewDialog = page.getByRole("dialog", { name: "Review your appointment", exact: true });
       await reviewDialog.waitFor({ state: "visible", timeout: 10_000 });
@@ -239,31 +247,7 @@ try {
     throw new Error(`Case 1 failed: expected accepted dynamic WhatsApp send, got ${JSON.stringify(validResult)}`);
   }
 
-  // Case 2: Non-E.164 phone (missing +countrycode) -> booking still confirmed, Meta skipped, INVALID_WHATSAPP_RECIPIENT recorded.
-  const invalidBooking = await signInAndBook(browser, {
-    baseUrl: target.baseUrl,
-    logPath: target.logPath,
-    email: `dynamic-wa-bad+${suffix}@example.test`,
-    name: "Dynamic WhatsApp Non-E164 Test",
-    phone: "9876543210",
-    verifyLiveCopy: false,
-  });
-  const invalidResult = await waitForNotification(client, invalidBooking.appointmentId);
-  console.log("Case 2 (non-E.164 phone without +countrycode):", {
-    date: invalidBooking.date,
-    slot: invalidBooking.slotText,
-    appointmentStatus: invalidResult?.appointment_status,
-    consented: invalidResult?.consented,
-    whatsappStatus: invalidResult?.whatsapp_status,
-    attempts: invalidResult?.attempts,
-    hasProviderReference: Boolean(invalidResult?.provider_reference),
-    errorCode: invalidResult?.error_code,
-  });
-  if (!invalidResult || invalidResult.appointment_status !== "confirmed" || invalidResult.consented !== true || invalidResult.whatsapp_status !== "failed" || invalidResult.error_code !== "INVALID_WHATSAPP_RECIPIENT" || invalidResult.provider_reference !== null) {
-    throw new Error(`Case 2 failed: expected failed/INVALID_WHATSAPP_RECIPIENT with confirmed booking, got ${JSON.stringify(invalidResult)}`);
-  }
-
-  console.log("PASS: Live /book dynamic copy verified, valid E.164 dynamic WhatsApp accepted by Meta, and non-E.164 safely rejected without failing booking.");
+  console.log("PASS: Live /book dynamic copy verified, non-E.164 phone blocked upfront by country-code validation, and valid E.164 dynamic WhatsApp accepted by Meta.");
 } finally {
   await browser.close().catch(() => {});
   await client.end().catch(() => {});

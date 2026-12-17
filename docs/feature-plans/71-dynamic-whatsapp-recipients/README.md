@@ -29,7 +29,7 @@ Let consented web bookings send WhatsApp confirmations to the **patient's own ph
   - **Dynamic mode** (`WHATSAPP_TEST_RECIPIENT` blank/unset): sends to the patient's own E.164 phone number via `WHATSAPP_PHONE_NUMBER_ID` (allowed in dev, preview, and production).
   - **Non-production safety override** (`WHATSAPP_TEST_RECIPIENT` set): redirects all sends to `WHATSAPP_TEST_RECIPIENT` in dev/test/preview; rejected (fail closed) if accidentally set in production.
 - Decrypt the booking's saved phone number using the existing `BOOKING_DATA_KEY` contact-protection helper and validate E.164 format (`+countrycode`, 7–15 digits).
-- If a phone number is missing a country code / not valid E.164, keep the booking confirmed, skip calling Meta, and safely mark the notification as `failed` (`INVALID_WHATSAPP_RECIPIENT`, non-retryable).
+- Require a valid international E.164 phone number (`+countrycode`, 7–15 digits) right on `/book` and `/api/patient/bookings` whenever the patient checks WhatsApp notifications, while keeping the dispatch-time `INVALID_WHATSAPP_RECIPIENT` safety guard for any legacy database rows.
 - Update `/book` consent wording to reflect live vs. test-only mode and show a helpful country-code format hint.
 - Keep all Meta credentials server-side and all patient phone numbers redacted from logs and error messages.
 
