@@ -110,7 +110,12 @@ export function createDoctorAppointmentsService(db: ApplicationDatabase, access:
             ? Boolean(readConversationMetaConfig())
             : false;
     } catch {
-      if (channel === "whatsapp") throw new BookingError(409, "NOTIFICATION_RETRY_UNAVAILABLE", "WhatsApp test sender configuration is invalid or unavailable in this Preview. Check the Preview deployment and WHATSAPP_* settings.");
+      if (channel === "whatsapp") {
+        const message = process.env.VERCEL_ENV === "preview"
+          ? "WhatsApp test sender configuration is invalid or unavailable in this Preview. Check the Preview deployment and WHATSAPP_* settings."
+          : "WhatsApp sender configuration is invalid or unavailable. Check the WHATSAPP_* settings.";
+        throw new BookingError(409, "NOTIFICATION_RETRY_UNAVAILABLE", message);
+      }
       throw new BookingError(409, "NOTIFICATION_RETRY_UNAVAILABLE", "This notification channel is disabled or not configured.");
     }
     if (!enabled) throw new BookingError(409, "NOTIFICATION_RETRY_UNAVAILABLE", "This notification channel is disabled or not configured.");

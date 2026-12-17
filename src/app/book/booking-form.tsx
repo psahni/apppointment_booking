@@ -21,7 +21,7 @@ function visitLabel(visit: { startsAt: string; endsAt: string }, timezone: strin
   return { date, time: `${time(visit.startsAt)} – ${time(visit.endsAt)}` };
 }
 
-export function BookingForm({ initial }: { initial: View }) {
+export function BookingForm({ initial, whatsappDynamicRecipient = false }: { initial: View; whatsappDynamicRecipient?: boolean }) {
   const [view, setView] = useState(initial), [date, setDate] = useState(initial.availability.noAvailableDates ? "" : initial.availability.date);
   const [selected, setSelected] = useState<Slot | null>(null);
   const [returningToDetails, setReturningToDetails] = useState(false);
@@ -110,10 +110,10 @@ export function BookingForm({ initial }: { initial: View }) {
         </div> : <p role="status" className="ui-hint mt-4 rounded-lg bg-muted p-4">{availability.closed ? "The clinic is closed on this date. Please choose another day." : "No times available for this date. Please choose another day."}</p>}
       </>}
     </section>
-    {selected && visit && <BookingDetails open={step === "details"} focusReview={returningToDetails} locked={locked} visit={visit} timezone={availability.timezone} email={email} name={name} phone={phone} whatsappConsent={whatsappConsent} onWhatsAppConsentChange={setWhatsAppConsent} error={error}
+    {selected && visit && <BookingDetails open={step === "details"} focusReview={returningToDetails} locked={locked} visit={visit} timezone={availability.timezone} email={email} name={name} phone={phone} whatsappConsent={whatsappConsent} whatsappDynamicRecipient={whatsappDynamicRecipient} onWhatsAppConsentChange={setWhatsAppConsent} error={error}
       onNameChange={setName} onPhoneChange={setPhone} onReview={review} onClose={() => { if (!locked) { setReturningToDetails(false); setSelected(null); setStep("choose"); setError(""); } }} />}
     <BookingReview open={step === "review" && !!selected} locked={locked} pending={pending === "confirm"} uncertain={uncertain} signInRequired={signInRequired}
-      visit={visit} timezone={availability.timezone} name={name} email={email} phone={phone} whatsappConsent={whatsappConsent} error={error}
+      visit={visit} timezone={availability.timezone} name={name} email={email} phone={phone} whatsappConsent={whatsappConsent} whatsappDynamicRecipient={whatsappDynamicRecipient} error={error}
       onClose={() => { if (!locked) { setReturningToDetails(false); setSelected(null); setStep("choose"); setError(""); } }}
       onEdit={() => { if (!locked) { setReturningToDetails(true); setStep("details"); setError(""); } }} onConfirm={() => void confirm()} />
   </div>;

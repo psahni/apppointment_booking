@@ -260,6 +260,110 @@ describe("WhatsApp Phase 1", () => {
   });
 });
 
+describe("WhatsApp Phase 2 dynamic patient recipients", () => {
+  const enabledService = () => createBookingService(ctx.database.db, { ...ctx.identity.access, requirePatientAccess: createPatientBookingAccess(ctx.identity.patient) }, ctx.protection, ctx.clock, whatsappBookingEvents);
+  const jobs = () => ctx.database.db.select().from(notifications);
+  const dynamicEnv = () => ({
+    WHATSAPP_ENABLED: "true",
+    WHATSAPP_ACCESS_TOKEN: "synthetic-live-token",
+    WHATSAPP_API_VERSION: "v25.0",
+    WHATSAPP_PHONE_NUMBER_ID: "99887766",
+    WHATSAPP_TEMPLATE_NAME: "appointment_confirmed",
+    WHATSAPP_TEMPLATE_LANGUAGE: "en_US",
+    WHATSAPP_TEMPLATE_MODE: "appointment",
+    BOOKING_DATA_KEY: ctx.protectionKey,
+  });
+
+  it("routes consented production web bookings to the decrypted patient E.164 number via WHATSAPP_PHONE_NUMBER_ID", async () => {
+    const report = vi.fn();
+    let seenPhoneNumberId = "";
+    const send = vi.fn(async (_visit, destination): Promise<SendResult> => {
+      expect(destination).toMatchObject({ to: "+919876500111", event: "booking_created" });
+      return { status: "accepted", apiMessageId: "wamid.dynamic.live" };
+    });
+    const after = createPostBookingWhatsApp(
+      () => ctx.database.db,
+      { ...dynamicEnv(), NODE_ENV: "production", VERCEL_ENV: "production" },
+      (config) => { seenPhoneNumberId = config.phoneNumberId; return { send }; },
+      report,
+      ctx.clock,
+    );
+    const handler = createPatientBookingHandler(enabledService, () => baseURL, after);
+    const response = await handler(ctx.httpRequest("bookings", "patient", { ...input(), phone: "+91 98765 00111", whatsappConsent: true }));
+    expect(response.status).toBe(200);
+    const { receipt } = await response.json();
+    expect(seenPhoneNumberId).toBe("99887766");
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(report).not.toHaveBeenCalled();
+    expect((await jobs()).find((job) => job.appointmentId === receipt.id)).toMatchObject({
+      status: "accepted",
+      attempts: 1,
+      providerReference: "wamid.dynamic.live",
+      errorCode: null,
+    });
+  });
+
+  it("keeps the booking confirmed and safely marks non-E.164 phone numbers without calling Meta or logging the phone", async () => {
+    const report = vi.fn();
+    const send = vi.fn();
+    const after = createPostBookingWhatsApp(() => ctx.database.db, dynamicEnv(), () => ({ send }), report, ctx.clock);
+    const handler = createPatientBookingHandler(enabledService, () => baseURL, after);
+    const response = await handler(ctx.httpRequest("bookings", "patient", { ...input(), phone: "9876543210", whatsappConsent: true }));
+    expect(response.status).toBe(200);
+    const { receipt } = await response.json();
+    expect(receipt.status).toBe("confirmed");
+    expect(await ctx.counts()).toEqual([1, 1, 1, 1]);
+    expect(send).not.toHaveBeenCalled();
+    expect((await jobs()).find((job) => job.appointmentId === receipt.id)).toMatchObject({
+      status: "failed",
+      attempts: 1,
+      errorCode: "INVALID_WHATSAPP_RECIPIENT",
+    });
+    expect(report).toHaveBeenCalledWith({ appointmentId: receipt.id, status: "failed", code: "INVALID_WHATSAPP_RECIPIENT" });
+    expect(JSON.stringify(report.mock.calls)).not.toContain("9876543210");
+  });
+
+  it("uses WHATSAPP_TEST_RECIPIENT override in non-production dynamic mode and rejects it in production", async () => {
+    const report = vi.fn();
+    const send = vi.fn(async (_visit, destination): Promise<SendResult> => {
+      // Non-production override routes to fixedRecipient without decrypting patient phone.
+      expect(destination).toBeUndefined();
+      return { status: "accepted", apiMessageId: "wamid.override" };
+    });
+    const previewAfter = createPostBookingWhatsApp(
+      () => ctx.database.db,
+      { ...dynamicEnv(), WHATSAPP_TEST_RECIPIENT: "+919876543210", NODE_ENV: "production", VERCEL_ENV: "preview" },
+      () => ({ send }),
+      report,
+      ctx.clock,
+    );
+    const previewHandler = createPatientBookingHandler(enabledService, () => baseURL, previewAfter);
+    const previewRes = await previewHandler(ctx.httpRequest("bookings", "patient", { ...input(), phone: "+91 91111 22222", whatsappConsent: true }));
+    expect(previewRes.status).toBe(200);
+    expect(send).toHaveBeenCalledTimes(1);
+
+    const prodSend = vi.fn();
+    const prodAfter = createPostBookingWhatsApp(
+      () => ctx.database.db,
+      { ...dynamicEnv(), WHATSAPP_TEST_RECIPIENT: "+919876543210", NODE_ENV: "production", VERCEL_ENV: "production" },
+      () => ({ send: prodSend }),
+      report,
+      ctx.clock,
+    );
+    const prodHandler = createPatientBookingHandler(enabledService, () => baseURL, prodAfter);
+    const prodRes = await prodHandler(ctx.httpRequest("bookings", "other", { ...input(`${date}T09:20:00Z`), phone: "+91 91111 33333", whatsappConsent: true }));
+    expect(prodRes.status).toBe(200);
+    const { receipt: prodReceipt } = await prodRes.json();
+    expect(prodSend).not.toHaveBeenCalled();
+    expect((await jobs()).find((job) => job.appointmentId === prodReceipt.id)).toMatchObject({
+      status: "failed",
+      attempts: 0,
+      errorCode: "WHATSAPP_CONFIGURATION_INVALID",
+    });
+    expect(JSON.stringify(report.mock.calls)).not.toContain("9876543210");
+  });
+});
+
 describe("Resend appointment email outbox", () => {
   it("returns a safe actionable error for invalid Preview WhatsApp settings", async () => {
     const names = ["WHATSAPP_ENABLED", "WHATSAPP_ACCESS_TOKEN", "WHATSAPP_API_VERSION", "WHATSAPP_TEST_PHONE_NUMBER_ID", "WHATSAPP_TEST_RECIPIENT", "WHATSAPP_TEMPLATE_NAME", "WHATSAPP_TEMPLATE_LANGUAGE", "VERCEL_ENV", "NODE_ENV"] as const;
