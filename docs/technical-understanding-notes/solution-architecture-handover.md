@@ -180,23 +180,30 @@ flowchart LR
     S4 --> PC["PATH C: Provider Failure / Uncertain<br/>Booking preserved;<br/>mark failed/uncertain;<br/>surface safe retry in Agenda"]
 ```
 
-### Core Orchestrated Workflows
+### Core Orchestrated Workflows (5 Simple Rules to Recall)
 
-| Workflow | Entry Channels | Atomic Transactional Guarantee | Control Boundary |
-| :--- | :--- | :--- | :--- |
-| **Booking** | Web `/book`, WhatsApp Chat, `/admin/book` | Locks `doctor_profile (id = 1) FOR UPDATE`, verifies active `visit_type`, inserts buffered UTC `reservations` (GiST non-overlap), saves encrypted `appointments` with snapshotted type/duration/buffers, writes `booking_audit`, 24h `booking_requests` receipt, and queues confirmation + 24h/2h reminder rows. | Patient self-booking enforces max 1 non-cancelled visit per clinic-local day + cooldown. Staff bookings are exempt and never auto-link patient accounts. |
-| **Clinic cancellation + backfill** | `/admin/appointments` | Under doctor lock: sets `cancelled`, records actor + required short nonclinical reason, releases reservation OR converts to manual doctor `block` (admin-only), snapshots open same-day slots for that visit's duration, suppresses pending reminders, and queues cancellation notices. | Staff may cancel future confirmed *clinic-created* visits only. Admin retains *patient-created* cancellations, time-blocking, and rebooking instructions. Suggested slots are never reserved. |
-| **Patient self-cancellation** | Manage link, `/appointments`, WhatsApp | Verifies ownership (session, signed token, or verified WhatsApp link) and pre-start time; classifies `< 2h` as `late` (`>= 2h` on time); releases occupancy; suppresses reminders; queues *"Cancelled at your request"* confirmation. | After 2 patient cancellations, 3-hour self-booking cooldown applies (with reception phone displayed). Post-start cancellations direct patients to call reception. |
-| **Staff reschedule & status** | `/admin/appointments` | Atomically moves reservation to new UTC buffered window (failure preserves original booking), updates `appointments`, replaces pending 24h/2h reminders, and queues reschedule notices. Status updates record `completed` or `no_show` with audit. | Patients do not reschedule in-place; they cancel and book anew so availability is freshly verified. |
-| **24h & 2h reminders + chat replies** | Vercel Cron + Meta Webhook | Claims due `pending` rows (`scheduled_for <= now()`), re-verifies `confirmed` status, future start time, and active WhatsApp consent before calling Meta/Resend. | Optional WhatsApp **Confirm / Cancel** quick replies route through the signed webhook to record attendance or trigger standard cancellation. |
+| Workflow | What happens (in one breath) | Key rule to remember |
+| :--- | :--- | :--- |
+| **1. Booking** *(Web, WhatsApp, Reception)* | Lock doctor schedule → reserve buffered slot → save encrypted contact, audit, 24h receipt & queue confirmation + 24h/2h reminders atomically. | **Browsing never holds a slot.** Patients get max 1 active visit/day; staff bookings never auto-link patient accounts. |
+| **2. Doctor / staff cancel** *(Agenda)* | Mark cancelled with required nonclinical reason → free slot (or block time for doctor) → snapshot live same-day open slots → queue rebooking notice. | **Staff cancel only clinic-created visits;** doctor handles patient visits & time blocks. Suggested slots are never reserved. |
+| **3. Patient self-cancel** *(Manage link, Portal, WhatsApp)* | Verify owner & pre-start time → free slot → suppress pending reminders → queue neutral *"Cancelled at your request"* confirmation. | **Under 2h = late** (no fee). **2 cancellations = 3h self-booking cooldown** (reception phone shown). |
+| **4. Staff reschedule & status** *(Agenda)* | Move reservation atomically to new buffered slot, replace pending 24h/2h reminders & queue notice; or mark `completed` / `no_show`. | **All-or-nothing reschedule:** if the new slot fails, the original booking stays intact. Patients cancel & rebook instead. |
+| **5. Automated reminders & chat** *(Cron + WhatsApp)* | Cron claims due 24h & 2h reminders → re-verifies `confirmed` status & active consent → sends via Meta/Resend; chat handles menu & Confirm/Cancel replies. | **Never send blindly:** cancelled visits or withdrawn consent stop delivery; unrecognized chat always surfaces reception phone. |
 
-### Failure and Safe-Stop Behaviour
-- **Concurrent double-booking (`23P01`):** `SELECT ... FOR UPDATE` serializes writers and PostgreSQL's GiST constraint rejects any overlapping range (`23P01` → `409 SLOT_UNAVAILABLE`), prompting fresh slot selection.
-- **Duplicate submit / dropped response:** 24-hour actor-scoped `booking_requests` receipts bound to visit type, slot, and consent return the original confirmation safely without duplicate bookings or sends; expired keys are rejected.
-- **Invalid or unconsented WhatsApp number:** Missing/withdrawn consent suppresses dispatch. Non-E.164 phones fail validation at `/book` and mark legacy rows non-retryable `failed (INVALID_WHATSAPP_RECIPIENT)` without calling Meta.
-- **Provider failures vs. `uncertain` outcomes:** Provider outages never roll back bookings. Explicit HTTP `429` allows bounded retries (max 3 attempts). Timeouts, `5xx`, malformed responses, or interrupted sends become **`uncertain`** and are **never auto-resent** (Meta/Resend are not exactly-once); staff inspect uncertain rows and retry only `pending` or definite `failed` rows.
-- **Abrupt `after()` termination:** Persisted `pending` rows survive serverless shutdowns and recover via Cron sweep or staff retry.
-- **Token expiry & non-prod guards:** Admin workspace displays a warning banner on expired Meta tokens. `WHATSAPP_TEST_RECIPIENT` redirects safely in non-prod and fails closed in production; `AUTH_TEST_MODE=true` (`0000`) is hard-rejected outside localhost dev/test.
+> **One-sentence recall rule:** *Every change locks the doctor first, commits booking + occupancy + notice intent together in PostgreSQL, and only calls Meta/Resend after commit.*
+
+### Failure and Safe-Stop Behaviour (6 Predictable Guards)
+
+| What can go wrong | How the system reacts | Safety rule to recall |
+| :--- | :--- | :--- |
+| **Two people book the same slot** | Row lock (`FOR UPDATE`) queues the second writer; PostgreSQL GiST rejects any overlap (`23P01` → `409`) and shows live alternatives. | **Zero double-bookings**, enforced by the database itself. |
+| **Double-click or dropped mobile signal** | 24-hour actor-scoped receipt (`booking_requests`) replays the exact original confirmation without creating a duplicate visit or send. | **Safe retries within 24h;** expired keys are rejected. |
+| **Missing consent or bad phone number** | Missing/withdrawn consent suppresses WhatsApp; non-E.164 phones are blocked on `/book` (or marked non-retryable `failed`). | **Never call Meta** without active consent + valid E.164 phone. |
+| **Meta or Resend fails / times out** | Booking stays saved. Rate-limit (`429`) retries up to 3 times. Timeouts or `5xx` become **`uncertain`** (never auto-resent). | **Messaging failure never undoes a booking;** never blind-resend `uncertain`. |
+| **Server stops right after commit** | Notification row stays `pending` in PostgreSQL; the Cron sweep or staff agenda retry picks it up safely. | **DB row is durable**, even if `after()` stops mid-flight. |
+| **Expired token or test flag in prod** | Admin workspace displays a Meta token-expiry warning banner. Test recipient & `0000` test login fail closed in production. | **Fail closed in production** — test shortcuts can never leak live. |
+
+**Notification states at a glance:** `pending` (queued, retryable) · `accepted` (provider accepted API call, not inbox proof) · `failed` (definite error, safe manual retry if retryable) · `uncertain` (unknown outcome, inspect—never auto-resend) · `suppressed` (visit cancelled or consent withdrawn).
 
 ---
 
