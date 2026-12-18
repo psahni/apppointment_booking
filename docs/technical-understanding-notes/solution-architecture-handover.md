@@ -176,9 +176,9 @@ flowchart TB
 
     S1 --> S2 --> S3 --> S4 --> S5
 
-    S2 -. "Slot taken / rule hit" .-> O1["1. Blocked Before Save<br/>Nothing saved; show live open slots<br/>+ direct clinic reception phone"]
-    S3 --> O2["2. Booking Confirmed (Happy Path)<br/>Slot locked in PostgreSQL; receipt +<br/>private manage link; reminders queued"]
-    S4 -. "Provider failure / timeout" .-> O3["3. Message Issue (Visit Kept)<br/>Booking stays saved; retry 429 (max 3);<br/>uncertain inspected in Staff Agenda"]
+    S3 --> OA["A. Booking Successful<br/>Appointment saved and time slot reserved.<br/>Confirmation and manage link sent to patient.<br/>24-hour and 2-hour reminders scheduled."]
+    S2 -. "Conflict / rule hit" .-> OB["B. Booking Rejected<br/>Slot unavailable, visit type inactive, or booking rule violated.<br/>No appointment created.<br/>Patient shown available slots or clinic reception number."]
+    S4 -. "Provider failure / timeout" .-> OC["C. Notification Problem<br/>Appointment remains confirmed.<br/>HTTP 429: retry up to three attempts.<br/>Uncertain delivery: no automatic resend; staff review required."]
 ```
 
 ### Core Orchestrated Workflows (5 Simple Rules to Recall)
