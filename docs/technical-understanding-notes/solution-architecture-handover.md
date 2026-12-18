@@ -26,7 +26,7 @@ Independent solo specialist clinics (1 doctor + 1–2 front-desk staff) typicall
 ### Core Objectives
 1. **Patient & clinical experience:** Give patients live visibility into clinic hours and doctor availability, frictionless self-booking, predictable waiting times via right-sized visit slots, direct reception call-connect whenever needed, and a clear post-treatment follow-up path.
 2. **Clinic operations:** Unify web, WhatsApp, and front-desk booking on one conflict-proof PostgreSQL engine with automated 24h/2h reminders and smart cancellation backfill.
-3. **Privacy & PII minimization:** Store only minimal operational booking PII—strictly excluding clinical PHI—protected by application-layer AES-256-GCM encryption, isolated auth schemas, and redacted logging.
+3. **Privacy & PII minimization:** Store only minimal operational booking PII—with no clinical records or treatment information stored—protected by application-layer AES-256-GCM encryption, isolated auth schemas, and redacted logging.
 
 **Proposed response:** **Nuvortiq Smart Booking**—a branded, native scheduling platform uniting frictionless web booking, a 24/7 WhatsApp conversational assistant, and a protected clinic workspace on a single transactional PostgreSQL core.
 
@@ -36,7 +36,7 @@ Independent solo specialist clinics (1 doctor + 1–2 front-desk staff) typicall
 | **Multiple visit types & dynamic slots** | Distinct durations and optional fee labels (*New Consult 30m*, *Follow-up 15m*, *Procedure 45m*) aligned on a 15-minute start grid reduce clinic overruns and waiting times. |
 | **Automated reminders & backfill** | Durable 24h and 2h WhatsApp/email reminders reduce no-shows; doctor cancellations notify patients with live same-day open slots and a direct rebooking link. |
 | **Clinic workspace & role boundaries** | Separate patient/clinic auth (admin 4-digit PIN, staff email OTP) keeps doctor policies protected and receptionists scoped to safe daily operations. |
-| **PII minimization & auditability** | Zero clinical PHI, AES-256-GCM encrypted contacts, explicit withdrawable WhatsApp consent, 24h idempotent receipts, and tracked post-commit delivery states. |
+| **PII minimization & auditability** | No clinical records or treatment information stored; AES-256-GCM encrypted contacts, explicit withdrawable WhatsApp consent, 24h idempotent receipts, and tracked post-commit delivery states. |
 
 ---
 
@@ -59,7 +59,7 @@ The platform resolves four operational failures in solo specialist practices:
 | Category | Policy |
 | :--- | :--- |
 | **Collected operational PII** | Patient name, phone (E.164 when WhatsApp is requested), optional/login email, visit date/time/type, and consent/audit timestamps. |
-| **Deliberately excluded (No PHI)** | No symptoms, diagnoses, prescriptions, medical history, lab files, or payment card numbers. Cancellation reasons are short **nonclinical** text only. |
+| **No clinical records or treatment information stored** | No symptoms, diagnoses, prescriptions, medical history, lab files, or payment card numbers. Cancellation reasons are short **nonclinical** text only. |
 | **Protection controls** | Contact payloads (`name`, `email`, `phone`) encrypted with **AES-256-GCM** (`BOOKING_DATA_KEY` + `appointment.id` AAD). WhatsApp state encrypted and indexed by keyed phone hash. Contacts, tokens, and OTPs redacted from logs; no unauthenticated phone/reference lookup. |
 
 ### Phase 1 Scope & Clinic Onboarding Assumptions
@@ -144,7 +144,7 @@ flowchart TB
 
 ### Architecture Interpretation
 - **One scheduling engine across all channels:** Web, WhatsApp, and reception execute identical `scheduling` and `booking` services—eliminating rule drift.
-- **PostgreSQL owns availability:** Viewing slots creates no hold; only explicit confirmation acquires the doctor row lock and writes GiST-protected occupancy.
+- **PostgreSQL owns availability:** Viewing slots creates no hold; only explicit confirmation acquires the doctor row lock, validates availability, and commits occupancy, audit, receipt, and notification rows atomically. PostgreSQL's GiST exclusion constraint independently prevents overlapping reservations.
 - **Thin API adapters:** Route handlers validate input and auth; domain invariants stay inside `src/modules/*`.
 - **Isolated auth & zero cookie caching:** `patient_auth` and `staff_auth` use separate Better Auth instances, secrets, and cookies with `cookieCache: false` for immediate staff revocation.
 - **Post-commit external I/O:** Confirmations/cancellations dispatch via Next.js `after()`; 24h/2h reminders run via Vercel Cron over persisted PostgreSQL rows. Messaging outages never roll back bookings.
@@ -158,7 +158,7 @@ flowchart TB
 | **Auth & access** | Better Auth (Email OTP) + Admin 4-digit PIN plugin + signed guest manage links | `cookieCache: false` live DB checks. Admin PIN has persistent 5-attempt / 15-min lockout; staff use email OTP only; guests receive scoped manage/cancel links. |
 | **WhatsApp messaging** | Meta WhatsApp Cloud API + HMAC-SHA256 webhooks | 24/7 conversational booking/cancel, dynamic E.164 confirmations, cancellation backfill, and 24h/2h reminders. Requires verified sender, token monitoring, and approved templates. |
 | **Email messaging** | Resend Transactional API | Confirmations, reminders, cancellations, reschedules, and OTPs. Requires verified `EMAIL_FROM` domain. API acceptance does not prove inbox delivery. |
-| **Scheduled reminders** | Vercel Cron + PostgreSQL notification rows | Durable periodic sweep claiming due 24h and 2h reminders (`scheduled_for <= now()`) without in-memory timers or duplicate sends. |
+| **Scheduled reminders** | Vercel Cron + PostgreSQL notification rows | Durable periodic sweep claiming due 24h and 2h reminders (`scheduled_for <= now()`), avoiding long-lived in-memory timers and reducing duplicate-send risk through persistent notification state and deduplication. |
 
 ---
 
@@ -249,11 +249,11 @@ PostgreSQL is the authoritative booking store. The schema cleanly separates **op
 | :--- | :--- | :--- |
 | **Automate within policy** | Slot calculation, conflict checks, booking confirmation, 24h/2h reminders, same-day open-slot snapshots, WhatsApp menu navigation, `late`/cooldown classification. | Deterministic PostgreSQL constraints, active-consent re-checks, E.164 validation, bounded retries (`429` max 3). |
 | **Doctor / staff decision required** | Setting clinic hours/overrides/breaks/visit types, cancelling patient-created visits, blocking cancelled time, rescheduling, marking `completed`/`no_show`, investigating `uncertain` sends, handling post-treatment clinical queries. | Authenticated admin/staff session, role-scoped endpoints, required nonclinical reason on cancellations, immutable audit trail. |
-| **System must never do** | Provide clinical/medical advice, double-book buffered slots, auto-resend `uncertain` notifications, message unconsented/invalid WhatsApp numbers, auto-link clinic bookings to patient accounts, expose bookings by phone lookup, run migrations at startup, or enable test mode in production. | Database constraints, fail-closed config guards, strict schema/session separation. |
+| **System must never do** | Provide clinical/medical advice, double-book buffered slots, auto-resend `uncertain` notifications, message unconsented/invalid WhatsApp numbers, auto-link clinic bookings to patient accounts, expose bookings by phone lookup, run migrations at startup, or enable test mode in production. | Database constraints, fail-closed config guards, strict schema/session separation, no clinical records or treatment information stored. |
 
 ### Key Architecture Trade-Offs
 - **Modular monolith vs. microservices:** One Next.js + Drizzle codebase keeps deployment, typing, and transactional integrity simple for solo clinics while preserving clean domain boundaries (`src/modules/*`).
-- **Pessimistic doctor lock + GiST vs. optimistic retries:** Locking the singleton doctor row eliminates race contention cleanly, and the GiST exclusion constraint acts as an unconditional database-level backstop.
+- **Pessimistic doctor lock + GiST vs. optimistic retries:** Serializing booking writes on the singleton `doctor_profile` row prevents conflicting concurrent scheduling decisions (competing requests wait briefly for the lock), while PostgreSQL's GiST constraint provides an independent engine-level backstop.
 - **`after()` + Cron sweep vs. external message broker:** Avoids operating Redis/SQS/separate worker processes in Phase 1 while keeping durable PostgreSQL notification state and safe retry recovery.
 - **Application-layer AES-256-GCM vs. DB encryption alone:** Protects patient contact PII even against accidental read-replica dumps or raw table exports, at the operational cost of safeguarding `BOOKING_DATA_KEY`.
 - **Single-doctor schema vs. premature multi-tenant SaaS:** Ships faster with simpler queries and stronger constraints; deliberate migrations (including `btree_gist` per-doctor exclusion) will introduce multi-doctor support only when validated.
@@ -276,7 +276,7 @@ PostgreSQL is the authoritative booking store. The schema cleanly separates **op
 
 | Measure | What It Tracks |
 | :--- | :--- |
-| **No-show rate** | `no_show / (completed + no_show)` — primary ROI indicator validating 24h/2h reminder impact (target: 30–60% reduction). |
+| **No-show rate** | `no_show / (completed + no_show)` — primary ROI indicator validating 24h/2h reminder impact. *Pilot hypothesis: target 30–60% relative reduction, to be validated against the clinic's baseline.* |
 | **After-hours booking share** | Percentage of confirmed bookings created outside clinic opening hours via web `/book` and WhatsApp chat. |
 | **Cancellation & backfill recovery** | Doctor/patient cancellations, `late` cancellation ratio, and slots re-booked via same-day backfill links. |
 | **Notification delivery health** | Counts by `channel` and `status` (`pending`, `accepted`, `failed`, `uncertain`, `suppressed`), retry rate, and Meta token health. |
@@ -288,7 +288,7 @@ PostgreSQL is the authoritative booking store. The schema cleanly separates **op
 
 | Phase | Scope | Exit Evidence |
 | :--- | :--- | :--- |
-| **Phase 1 — Solo-Clinic Platform (Current Baseline)** | Branded web booking (guest + account), 24/7 WhatsApp booking/cancel, dynamic patient WhatsApp (`#71`), automated 24h/2h reminders (`#82`), multiple visit types (`#83`), frictionless guest booking (`#84`), doctor/staff workspace, agenda/reschedule/backfill, Resend + Meta integration. | **Go-to-Market Gate:** Onboard 2–3 solo specialist clinics for a 60-day pilot; validate live reminder delivery, real before/after no-show drop, and zero double-bookings. |
+| **Phase 1 — Solo-Clinic Platform (Target Baseline)** | Branded web booking (guest + account), 24/7 WhatsApp booking/cancel, dynamic patient WhatsApp (`#71`), automated 24h/2h reminders (`#82`), multiple visit types (`#83`), frictionless guest booking (`#84`), doctor/staff workspace, agenda/reschedule/backfill, Resend + Meta integration. | **Go-to-Market Gate:** Onboard 2–3 solo specialist clinics for a 60-day pilot; validate live reminder delivery, real before/after no-show drop, and zero double-bookings. |
 | **Phase 2 — Doctor Retention** | Auto WhatsApp Google Review request (~2h after `completed`), Patient Directory / quick search with visit history & 1-line visit note, and optional Google Calendar outbound sync (PostgreSQL remains authoritative). | Higher clinic retention, organic clinic Google review growth, and eliminated dual-calendar checking. |
 | **Phase 3 — Monetization & Backfill** | Consultation deposits/payments (UPI / Razorpay / Stripe), automated WhatsApp cancellation waitlist backfill (notify 3–5 waitlisted patients on open slot), and Monthly ROI summary card. | Near-zero no-shows on paid deposits, automated slot refill, and clear retention metrics justifying higher pricing tiers. |
 
@@ -307,8 +307,8 @@ PostgreSQL is the authoritative booking store. The schema cleanly separates **op
 
 ### Operational Disclosures & Pre-Launch Gates
 - **External clinic provisioning required per deployment:** Live sends require clinic-owned Resend verified domain (`EMAIL_FROM`), Meta WhatsApp Business sender ID, permanent system-user token, and approved Meta utility templates.
-- **Pre-launch security hardening (M6):** Essential auth, validation, encryption, and PIN lockout are built in; shared distributed rate-limiting/abuse controls across serverless instances should be finalized before broad public traffic.
-- **Backup & key restoration drill:** Verify Neon PostgreSQL point-in-time restore together with `BOOKING_DATA_KEY` recovery before onboarding real patients (losing `BOOKING_DATA_KEY` makes encrypted booking contacts unrecoverable).
+- **Pre-launch security hardening (M6 — mandatory launch gate):** Essential auth, validation, encryption, and PIN lockout are built in. Because serverless instances do not share in-memory rate-limit state, do not expose public booking endpoints to broad traffic until distributed rate-limiting and abuse protection are implemented and tested.
+- **Backup & key restoration drill (mandatory pre-pilot check):** Verify Neon PostgreSQL point-in-time restore together with `BOOKING_DATA_KEY` recovery before real patients book—restoring the database without the encryption key still leaves patient contact data unrecoverable.
 - **Single-doctor architectural constraint:** Revising the `0003` GiST constraint (`btree_gist` per `doctor_id`) and doctor-row locking scope is mandatory before introducing multiple doctors.
 
 ---
