@@ -177,7 +177,7 @@ flowchart TB
     S1 --> S2 --> S3 --> S4 --> S5
 
     S3 --> OA["A. Booking Successful<br/>Appointment saved and time slot reserved.<br/>Confirmation and manage link sent to patient.<br/>24-hour and 2-hour reminders scheduled."]
-    S2 -. "Conflict / rule hit" .-> OB["B. Booking Rejected<br/>Slot unavailable, visit type inactive, or booking rule violated.<br/>No appointment created.<br/>Patient shown available slots or clinic reception number."]
+    S2 -. "Conflict / rule hit" .-> OB["B. Booking Rejected<br/>Slot unavailable, visit type inactive, or booking rule violated (e.g., daily limit or cooldown).<br/>No appointment created.<br/>Patient shown available slots or clinic reception number."]
     S4 -. "Provider failure / timeout" .-> OC["C. Notification Problem<br/>Appointment remains confirmed.<br/>HTTP 429: retry up to three attempts.<br/>Uncertain delivery: no automatic resend; staff review required."]
 ```
 
