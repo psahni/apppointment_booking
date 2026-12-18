@@ -167,17 +167,18 @@ flowchart TB
 Every appointment mutation follows one deterministic flow: **intake & validation → availability & policy check → locked atomic PostgreSQL commit → post-commit notification & reminder dispatch**.
 
 ```mermaid
-flowchart LR
-    S1["01 INTAKE<br/>Web Guest/Account,<br/>WhatsApp Webhook,<br/>or Receptionist"]
-    S2["02 VALIDATE & CHECK<br/>Visit type, 15-min grid,<br/>hours/overrides/breaks,<br/>limits & E.164 format"]
-    S3["03 ATOMIC DB COMMIT<br/>Lock doctor row (FOR UPDATE)<br/>GiST reservation insert<br/>Encrypted appointment + Audit<br/>24h Receipt + Notification rows"]
-    S4["04 POST-COMMIT DISPATCH<br/>Immediate: Next.js after()<br/>24h & 2h: Vercel Cron sweep<br/>Meta WhatsApp + Resend"]
+flowchart TB
+    S1["01 INTAKE<br/>Patient picks visit & time<br/>(Web, WhatsApp, or Desk)"]
+    S2["02 VALIDATE<br/>Slot open? Type active?<br/>Limits & phone valid?"]
+    S3["03 ATOMIC COMMIT<br/>Lock doctor, reserve slot,<br/>save visit & queue notices"]
+    S4["04 DISPATCH<br/>Send confirmation now;<br/>schedule 24h & 2h reminders"]
+    S5["05 OBSERVE<br/>Audit log, 24h receipt,<br/>staff delivery retry view"]
 
-    S1 --> S2 --> S3 --> S4
+    S1 --> S2 --> S3 --> S4 --> S5
 
-    S3 --> PA["PATH A: Committed<br/>Return confirmed receipt &<br/>manage link; dispatch notices"]
-    S2 --> PB["PATH B: Conflict / Policy Guard<br/>409 slot taken, inactive type,<br/>or cooldown → Live alternatives<br/>+ Reception phone number"]
-    S4 --> PC["PATH C: Provider Failure / Uncertain<br/>Booking preserved;<br/>mark failed/uncertain;<br/>surface safe retry in Agenda"]
+    S2 -. "Slot taken / rule hit" .-> O1["1. Blocked Before Save<br/>Nothing saved; show live open slots<br/>+ direct clinic reception phone"]
+    S3 --> O2["2. Booking Confirmed (Happy Path)<br/>Slot locked in PostgreSQL; receipt +<br/>private manage link; reminders queued"]
+    S4 -. "Provider failure / timeout" .-> O3["3. Message Issue (Visit Kept)<br/>Booking stays saved; retry 429 (max 3);<br/>uncertain inspected in Staff Agenda"]
 ```
 
 ### Core Orchestrated Workflows (5 Simple Rules to Recall)
