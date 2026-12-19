@@ -2,6 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { E164_PHONE_REGEX } from "@/modules/booking/models";
 import { sendMetaTemplateMessage } from "./meta-client";
+import { isReminderEvent, reminderLeadLabel } from "./reminders";
 
 export function isE164Phone(value: string): boolean {
   return E164_PHONE_REGEX.test(value);
@@ -99,7 +100,15 @@ export function usesDynamicWhatsAppRecipient(source: Record<string, string | und
 }
 
 export type SendResult = { status: "accepted" | "failed" | "uncertain"; apiMessageId?: string; errorCode?: string; retryable?: boolean };
-export type WhatsAppSender = { send(visit: { startsAt: Date; timezone: string }, destination?: { to: string; event: "booking_created" | "appointment_cancelled"; cancellationReason?: string; sameDaySlots?: string[]; bookingUrl?: string }): Promise<SendResult> };
+export type WhatsAppSenderDestination = {
+  to?: string;
+  event: "booking_created" | "appointment_cancelled" | "reminder_24h" | "reminder_2h";
+  cancellationReason?: string;
+  sameDaySlots?: string[];
+  bookingUrl?: string;
+  clinic?: { clinicName: string; doctorName: string };
+};
+export type WhatsAppSender = { send(visit: { startsAt: Date; timezone: string }, destination?: WhatsAppSenderDestination): Promise<SendResult> };
 
 export function createMetaWhatsApp(config: MetaConfig, request: typeof fetch = fetch, timeoutMs = 15_000): WhatsAppSender {
   const client = {
@@ -129,6 +138,61 @@ export function createMetaWhatsApp(config: MetaConfig, request: typeof fetch = f
       return sendMetaTemplateMessage(
         client,
         { messaging_product: "whatsapp", to: recipient.slice(1), type: "template", template },
+        request,
+        timeoutMs,
+      );
+    },
+  };
+}
+
+export function createMetaReminderWhatsApp(
+  config: MetaConfig,
+  templateConfig: { name: string; language: string },
+  request: typeof fetch = fetch,
+  timeoutMs = 15_000,
+): WhatsAppSender {
+  const client = {
+    apiVersion: config.WHATSAPP_API_VERSION,
+    phoneNumberId: config.phoneNumberId,
+    accessToken: config.WHATSAPP_ACCESS_TOKEN,
+  };
+  return {
+    async send(visit, destination) {
+      if (!destination || !isReminderEvent(destination.event)) {
+        return { status: "failed", errorCode: "UNSUPPORTED_NOTIFICATION_EVENT", retryable: false };
+      }
+      const recipient = config.fixedRecipient ?? destination.to;
+      if (!recipient || !isE164Phone(recipient)) {
+        return { status: "failed", errorCode: "INVALID_WHATSAPP_RECIPIENT", retryable: false };
+      }
+      const visitTime = new Intl.DateTimeFormat("en-GB", {
+        timeZone: visit.timezone,
+        dateStyle: "medium",
+        timeStyle: "short",
+      }).format(visit.startsAt);
+      const clinicLabel = destination.clinic
+        ? `${destination.clinic.clinicName} (${destination.clinic.doctorName})`
+        : "Your clinic";
+      return sendMetaTemplateMessage(
+        client,
+        {
+          messaging_product: "whatsapp",
+          to: recipient.slice(1),
+          type: "template",
+          template: {
+            name: templateConfig.name,
+            language: { code: templateConfig.language },
+            components: [{
+              type: "body",
+              parameters: [
+                { type: "text", text: reminderLeadLabel(destination.event) },
+                { type: "text", text: visitTime },
+                { type: "text", text: visit.timezone },
+                { type: "text", text: clinicLabel },
+              ],
+            }],
+          },
+        },
         request,
         timeoutMs,
       );

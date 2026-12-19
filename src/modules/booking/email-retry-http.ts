@@ -6,7 +6,7 @@ import { BookingError } from "./models";
 import type { createDoctorAppointmentsService } from "./doctor-appointments";
 import { isTrustedOrigin, jsonPrivate } from "@/platform/http";
 
-const retrySchema = z.object({ appointmentId: z.uuid(), event: z.enum(["booking_created", "appointment_cancelled", "appointment_rescheduled"]), channel: z.enum(["email", "whatsapp"]) }).strict();
+const retrySchema = z.object({ appointmentId: z.uuid(), event: z.enum(["booking_created", "appointment_cancelled", "appointment_rescheduled", "reminder_24h", "reminder_2h"]), channel: z.enum(["email", "whatsapp"]) }).strict();
 
 export function createEmailRetryHandler(getService: () => ReturnType<typeof createDoctorAppointmentsService>, getTrustedOrigin: () => string,
   afterRetry: (notification: { appointmentId: string; event: NotificationEvent; channel: "email" | "whatsapp" }) => Promise<void> = async () => {}) {

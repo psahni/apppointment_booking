@@ -16,6 +16,7 @@ import type { BookingCancellationEvents } from "./events";
 import { emailDeliveryEnabled } from "@/modules/notifications/email-provider";
 import { readWhatsAppConfig } from "@/modules/notifications/meta";
 import { readConversationMetaConfig } from "@/modules/notifications/meta-conversation";
+import { isReminderEvent, readWhatsAppReminderTemplate } from "@/modules/notifications/reminders";
 
 type ClinicAccess = {
   requireClinicAccess(headers: Headers): Promise<ClinicPrincipal>;
@@ -32,10 +33,21 @@ export function createDoctorAppointmentsService(db: ApplicationDatabase, access:
       const rows = await tx.select().from(appointments).where(and(eq(appointments.doctorId, 1),
         gte(appointments.startsAt, bounds.start), lt(appointments.startsAt, bounds.end))).orderBy(asc(appointments.startsAt), asc(appointments.id));
       const notices = rows.length ? await tx.select({ appointmentId: notifications.appointmentId, channel: notifications.channel, event: notifications.event,
-        status: notifications.status, attempts: notifications.attempts, errorCode: notifications.errorCode })
+        status: notifications.status, attempts: notifications.attempts, errorCode: notifications.errorCode, scheduledSendAt: notifications.scheduledSendAt })
         .from(notifications).where(inArray(notifications.appointmentId, rows.map((row) => row.id))) : [];
-      const noticesByAppointment = new Map<string, typeof notices>();
-      for (const notice of notices) noticesByAppointment.set(notice.appointmentId, [...(noticesByAppointment.get(notice.appointmentId) ?? []), notice]);
+      const noticesByAppointment = new Map<string, DoctorAppointmentsView["appointments"][number]["notifications"]>();
+      for (const notice of notices) {
+        const mapped = {
+          channel: notice.channel,
+          event: notice.event,
+          status: notice.status,
+          attempts: notice.attempts,
+          errorCode: notice.errorCode,
+          scheduledSendAt: notice.scheduledSendAt.toISOString(),
+          scheduledFuture: isReminderEvent(notice.event) && notice.status === "pending" && notice.scheduledSendAt > now,
+        };
+        noticesByAppointment.set(notice.appointmentId, [...(noticesByAppointment.get(notice.appointmentId) ?? []), mapped]);
+      }
       // Initialize the key only after authorization and only when contacts need reading.
       const protection = rows.length ? getProtection() : null;
       return { configured: true, date, timezone: config.timezone, appointments: rows.map((row) => ({
@@ -108,7 +120,9 @@ export function createDoctorAppointmentsService(db: ApplicationDatabase, access:
           ? Boolean(readWhatsAppConfig())
           : event === "appointment_cancelled"
             ? Boolean(readConversationMetaConfig())
-            : false;
+            : isReminderEvent(event)
+              ? Boolean(readWhatsAppConfig()) && Boolean(readWhatsAppReminderTemplate())
+              : false;
     } catch {
       if (channel === "whatsapp") {
         const message = process.env.VERCEL_ENV === "preview"
@@ -123,7 +137,7 @@ export function createDoctorAppointmentsService(db: ApplicationDatabase, access:
       const [notice] = await tx.select().from(notifications).where(and(eq(notifications.channel, channel), eq(notifications.appointmentId, appointmentId), eq(notifications.event, event))).for("update");
       if (!notice || !["pending", "failed"].includes(notice.status) || notice.attempts >= 3) throw new BookingError(409, "NOTIFICATION_RETRY_UNAVAILABLE", "Only pending notifications or definite failures below three attempts can be retried. Refresh the appointment list.");
       const now = clock();
-      await tx.update(notifications).set({ status: "pending", availableAt: now, updatedAt: now, errorCode: null }).where(eq(notifications.id, notice.id));
+      await tx.update(notifications).set({ status: "pending", scheduledSendAt: now, updatedAt: now, errorCode: null }).where(eq(notifications.id, notice.id));
       return { status: "pending" as const, appointmentId, event, channel };
     });
   }
@@ -150,6 +164,7 @@ export function createDoctorAppointmentsService(db: ApplicationDatabase, access:
       const now = clock();
       await tx.update(appointments).set({ status: value.status }).where(eq(appointments.id, appointment.id));
       await tx.insert(bookingAudit).values({ appointmentId: appointment.id, action: value.status, actorKind: "staff", actorId: principal.userId, createdAt: now });
+      await events.statusUpdated?.(tx, { appointmentId: appointment.id, status: value.status, at: now });
       return { id: appointment.id, status: value.status };
     }, { isolationLevel: "read committed" });
   }
@@ -221,7 +236,7 @@ export function createDoctorAppointmentsService(db: ApplicationDatabase, access:
           actorId: principal.userId,
           createdAt: now,
         });
-        await events.rescheduled?.(tx, { appointmentId: appointment.id, previousStartsAt, previousTimezone, at: now });
+        await events.rescheduled?.(tx, { appointmentId: appointment.id, startsAt: new Date(slot.startsAt), previousStartsAt, previousTimezone, at: now });
         return { id: appointment.id, startsAt: slot.startsAt, endsAt: slot.endsAt, timezone: config.timezone };
       }, { isolationLevel: "read committed" });
     } catch (error) {

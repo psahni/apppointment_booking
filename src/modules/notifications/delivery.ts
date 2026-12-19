@@ -9,8 +9,9 @@ import { clinicDate } from "@/modules/scheduling/engine";
 import { appointmentEmailQueueEnabled, appointmentEmailRecipient, escapeEmailHtml, type EmailSender } from "./email-provider";
 import { logWhatsAppFailure, type WhatsAppFailureLogger } from "./logging";
 import { isE164Phone, type WhatsAppSender } from "./meta";
+import { isReminderEvent, reminderLeadLabel } from "./reminders";
 
-type WhatsAppNotificationEvent = "booking_created" | "appointment_cancelled";
+type WhatsAppNotificationEvent = "booking_created" | "appointment_cancelled" | "reminder_24h" | "reminder_2h";
 type NotificationRow = typeof notifications.$inferSelect;
 type Transaction = Parameters<Parameters<ApplicationDatabase["transaction"]>[0]>[0];
 type FailureReporter = (failure: { appointmentId: string; status: "failed" | "uncertain"; code: string }) => void;
@@ -61,10 +62,10 @@ async function dispatchNotification<TPayload>(
     const [job] = await tx.select().from(notifications).where(and(
       eq(notifications.channel, channel),
       eq(notifications.status, "pending"),
-      lte(notifications.availableAt, now),
+      lte(notifications.scheduledSendAt, now),
       appointmentId ? eq(notifications.appointmentId, appointmentId) : undefined,
       event ? eq(notifications.event, event) : undefined,
-    )).orderBy(asc(notifications.availableAt), asc(notifications.id)).limit(1).for("update", { skipLocked: true });
+    )).orderBy(asc(notifications.scheduledSendAt), asc(notifications.id)).limit(1).for("update", { skipLocked: true });
     if (!job) return null;
 
     const prepared = await prepare(tx, job, now);
@@ -97,7 +98,7 @@ async function dispatchNotification<TPayload>(
       sentAt: result.status === "accepted" ? finished : null,
       errorCode: result.errorCode ?? null,
       updatedAt: finished,
-      availableAt: new Date(finished.getTime() + 60_000 * claimed.attempt),
+      scheduledSendAt: new Date(finished.getTime() + 60_000 * (2 ** (claimed.attempt - 1))),
     }).where(and(
       eq(notifications.id, claimed.job.id),
       inArray(notifications.status, ["sending", "uncertain"]),
@@ -138,15 +139,23 @@ export function createWhatsAppDelivery(
           whatsappNumberVerified: appointments.whatsappNumberVerified,
           cancellationReason: appointments.cancellationReason,
         }).from(appointments).where(eq(appointments.id, job.appointmentId));
-        const isCurrent = job.event === "booking_created"
+        const isCurrent = job.event === "booking_created" || isReminderEvent(job.event)
           ? visit?.status === "confirmed" && visit.startsAt > now
           : visit?.status === "cancelled" && (visit.patientCancelledAt !== null || visit.cancelledAt !== null) && visit.whatsappNumberVerified;
         if (!consent?.consented || consent.withdrawn || !visit || !isCurrent) {
           return { ok: false, status: "suppressed", errorCode: "INACTIVE_CONSENT_OR_VISIT" };
         }
-        return { ok: true, payload: visit };
+        let clinic: { clinicName: string; doctorName: string } | undefined;
+        if (isReminderEvent(job.event)) {
+          const config = await readClinicConfiguration(tx);
+          if (!config) {
+            return { ok: false, status: "failed", errorCode: "CLINIC_CONFIGURATION_UNAVAILABLE" };
+          }
+          clinic = { clinicName: config.clinicName, doctorName: config.doctorName };
+        }
+        return { ok: true, payload: { visit, clinic } };
       },
-      async send(job, visit) {
+      async send(job, { visit, clinic }) {
         // Recheck immediately before dispatch; withdrawal cannot recall an in-flight request.
         const [consent] = await db.select().from(whatsappConsents).where(eq(whatsappConsents.appointmentId, job.appointmentId));
         if (!consent?.consented || consent.withdrawn) {
@@ -162,7 +171,7 @@ export function createWhatsAppDelivery(
             if (!resolved) {
               return { status: "failed", errorCode: job.event === "appointment_cancelled" ? "RECIPIENT_UNAVAILABLE" : "INVALID_WHATSAPP_RECIPIENT", retryable: false };
             }
-            if (job.event === "booking_created" && !isE164Phone(resolved)) {
+            if ((job.event === "booking_created" || isReminderEvent(job.event)) && !isE164Phone(resolved)) {
               return { status: "failed", errorCode: "INVALID_WHATSAPP_RECIPIENT", retryable: false };
             }
             to = resolved;
@@ -171,15 +180,20 @@ export function createWhatsAppDelivery(
           }
         }
         try {
-          const result = await sender.send(visit, to ? {
-            to,
-            event: job.event === "appointment_cancelled" ? "appointment_cancelled" : "booking_created",
-            cancellationReason: job.event === "appointment_cancelled"
-              ? visit.cancellationReason?.replace(/\s+/g, " ").trim() || "Cancelled at your request."
-              : undefined,
-            sameDaySlots: job.sameDaySlots ?? [],
-            bookingUrl: appUrl ? bookingUrlForDate(appUrl, visit.startsAt, visit.timezone) : undefined,
-          } : undefined);
+          const event = job.event as WhatsAppNotificationEvent;
+          const destination = to || isReminderEvent(job.event)
+            ? {
+              to,
+              event,
+              cancellationReason: job.event === "appointment_cancelled"
+                ? visit.cancellationReason?.replace(/\s+/g, " ").trim() || "Cancelled at your request."
+                : undefined,
+              sameDaySlots: job.sameDaySlots ?? [],
+              bookingUrl: appUrl ? bookingUrlForDate(appUrl, visit.startsAt, visit.timezone) : undefined,
+              clinic,
+            }
+            : undefined;
+          const result = await sender.send(visit, destination);
           return {
             status: result.status,
             providerReference: result.apiMessageId,
@@ -235,7 +249,7 @@ export function createEmailDelivery(
           cancelledByStaffId: appointments.cancelledByStaffId,
           cancellationReason: appointments.cancellationReason,
         }).from(appointments).where(eq(appointments.id, job.appointmentId)).for("update");
-        const isCurrent = job.event === "booking_created"
+        const isCurrent = job.event === "booking_created" || isReminderEvent(job.event)
           ? visit?.status === "confirmed" && visit.startsAt > now
           : job.event === "appointment_rescheduled"
             ? visit?.status === "confirmed" && visit.startsAt > now && job.previousStartsAt !== null
@@ -252,6 +266,9 @@ export function createEmailDelivery(
       async send(job, { visit, config }) {
         try {
           const contact = protection.decrypt(visit.id, visit.contactCiphertext);
+          if (!contact.email?.trim()) {
+            return { status: "suppressed", errorCode: "MISSING_PATIENT_EMAIL", retryable: false };
+          }
           const message = appointmentEmail(
             job.event,
             visit,
@@ -260,7 +277,7 @@ export function createEmailDelivery(
             appUrl,
             job.previousStartsAt ? { startsAt: job.previousStartsAt, timezone: job.previousTimezone ?? visit.timezone } : null,
           );
-          const idempotencyKey = job.event === "appointment_rescheduled"
+          const idempotencyKey = job.event === "appointment_rescheduled" || isReminderEvent(job.event)
             ? `appointment-${job.event}-${visit.id}-${visit.startsAt.toISOString()}`
             : `appointment-${job.event}-${visit.id}`;
           const result = await sender.send({
@@ -315,29 +332,39 @@ function appointmentEmail(
       `Booking reference: ${visit.id}.`,
       `For help, contact the clinic${contact}${phone}.`,
     ]
-    : event === "appointment_rescheduled"
+    : isReminderEvent(event)
       ? [
-        `Your appointment with ${clinic.doctorName} at ${clinic.clinicName} has been rescheduled.`,
-        ...(previous ? [`Previous date and time: ${formatDate(previous.startsAt, previous.timezone)} (${previous.timezone})`] : []),
-        `New date and time: ${date} (${visit.timezone})`,
+        `Reminder: your appointment with ${clinic.doctorName} at ${clinic.clinicName} is in ${reminderLeadLabel(event)}.`,
+        `Date and time: ${date} (${visit.timezone})`,
         `Duration: ${visit.durationMinutes} minutes.`,
         `Booking reference: ${visit.id}.`,
-        `For help, contact the clinic${contact}${phone}.`,
+        `If you need to cancel or make changes, contact the clinic${contact}${phone}.`,
       ]
-      : [
-        `Your appointment with ${clinic.doctorName} at ${clinic.clinicName} has been cancelled.`,
-        `Cancelled appointment: ${date} (${visit.timezone})`,
-        `Reason: ${visit.cancellationReason?.replace(/\s+/g, " ").trim() || "The clinic needs to change this appointment."}`,
-        sameDaySlots.length
-          ? `Available times on the same day: ${sameDaySlots.join(", ")}. These times are not reserved; choose a slot on the booking page: ${link}`
-          : `There are no available times on the same day. Check other dates on the booking page: ${link}`,
-        `For help, contact the clinic${contact}${phone}.`,
-      ];
+      : event === "appointment_rescheduled"
+        ? [
+          `Your appointment with ${clinic.doctorName} at ${clinic.clinicName} has been rescheduled.`,
+          ...(previous ? [`Previous date and time: ${formatDate(previous.startsAt, previous.timezone)} (${previous.timezone})`] : []),
+          `New date and time: ${date} (${visit.timezone})`,
+          `Duration: ${visit.durationMinutes} minutes.`,
+          `Booking reference: ${visit.id}.`,
+          `For help, contact the clinic${contact}${phone}.`,
+        ]
+        : [
+          `Your appointment with ${clinic.doctorName} at ${clinic.clinicName} has been cancelled.`,
+          `Cancelled appointment: ${date} (${visit.timezone})`,
+          `Reason: ${visit.cancellationReason?.replace(/\s+/g, " ").trim() || "The clinic needs to change this appointment."}`,
+          sameDaySlots.length
+            ? `Available times on the same day: ${sameDaySlots.join(", ")}. These times are not reserved; choose a slot on the booking page: ${link}`
+            : `There are no available times on the same day. Check other dates on the booking page: ${link}`,
+          `For help, contact the clinic${contact}${phone}.`,
+        ];
   const subject = event === "booking_created"
     ? `Appointment confirmed — ${clinic.clinicName}`
-    : event === "appointment_rescheduled"
-      ? `Appointment rescheduled — ${clinic.clinicName}`
-      : `Appointment cancelled — ${clinic.clinicName}`;
+    : isReminderEvent(event)
+      ? `Reminder: your appointment is in ${reminderLeadLabel(event)} — ${clinic.clinicName}`
+      : event === "appointment_rescheduled"
+        ? `Appointment rescheduled — ${clinic.clinicName}`
+        : `Appointment cancelled — ${clinic.clinicName}`;
   return {
     subject,
     text: `Hello,\n\n${lines.join("\n\n")}\n\nThank you,\n${clinic.clinicName}`,

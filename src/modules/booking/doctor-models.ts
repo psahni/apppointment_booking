@@ -32,7 +32,7 @@ export type DoctorAppointment = {
   status: "confirmed" | "cancelled" | "completed" | "no_show";
   patientCancellationLate: boolean | null;
   contact: PatientContact; canCancel: boolean; canManageCancellationDetails: boolean; canUpdateStatus: boolean; canReschedule: boolean;
-  notifications: { channel: "email" | "whatsapp"; event: NotificationEvent; status: NotificationStatus; attempts: number; errorCode: string | null }[];
+  notifications: { channel: "email" | "whatsapp"; event: NotificationEvent; status: NotificationStatus; attempts: number; errorCode: string | null; scheduledSendAt: string; scheduledFuture: boolean }[];
   cancellation: { reason: string; rebookingInstruction: string; originalTimeBlocked: boolean; cancelledAt: string } | null;
 };
 export type DoctorAppointmentsView = {

@@ -9,8 +9,9 @@ import { createEmailDelivery, createWhatsAppDelivery } from "./delivery";
 import { appointmentEmailQueueEnabled, createResendEmailSender, localEmailPreviewEnabled } from "./email-provider";
 import { createLocalPreviewEmailSender } from "@/platform/local-auth-mailer";
 import { logWhatsAppFailure, type WhatsAppFailureLogger } from "./logging";
-import { createMetaWhatsApp, readWhatsAppConfig, type MetaConfig, type WhatsAppSender } from "./meta";
+import { createMetaReminderWhatsApp, createMetaWhatsApp, readWhatsAppConfig, type MetaConfig, type WhatsAppSender } from "./meta";
 import { createMetaCancellationSender, readConversationMetaConfig } from "./meta-conversation";
+import { isReminderEvent, readWhatsAppReminderTemplate, REMINDER_EVENTS, remindersEnabled, type ReminderEvent } from "./reminders";
 
 export const REQUEST_SEND_TIMEOUT_MS = 3_000;
 
@@ -97,9 +98,141 @@ export function createPostNotificationDispatcher(
     }
   }
 
+  async function dispatchReminderWhatsApp(appointmentId: string, event: ReminderEvent) {
+    try {
+      const config = readWhatsAppConfig(source);
+      const template = readWhatsAppReminderTemplate(source);
+      if (!config || !template) return;
+      const db = getDatabase();
+      const resolveRecipient = config.recipientMode === "dynamic" && !config.fixedRecipient
+        ? createAppointmentPhoneResolver(db, createContactProtection(source.BOOKING_DATA_KEY))
+        : undefined;
+      await createWhatsAppDelivery(db, createMetaReminderWhatsApp(config, template, fetch, REQUEST_SEND_TIMEOUT_MS), clock, report, resolveRecipient)
+        .sendForAppointmentEvent(appointmentId, event);
+    } catch {
+      report({ appointmentId, status: "uncertain", code: "REMINDER_DELIVERY_FAILED" });
+    }
+  }
+
   return async (notification: { appointmentId: string; event: NotificationEvent; channel: NotificationChannel }) => {
     if (notification.channel === "email") return dispatchEmail(notification.appointmentId, notification.event);
     if (notification.event === "appointment_cancelled") return dispatchCancellationWhatsApp(notification.appointmentId);
     if (notification.event === "booking_created") return bookingWhatsApp({ id: notification.appointmentId });
+    if (isReminderEvent(notification.event)) return dispatchReminderWhatsApp(notification.appointmentId, notification.event);
   };
+}
+
+export type DueNotificationsResult = { email: number; whatsapp: number };
+
+export async function runDueNotifications(
+  getDatabase: () => ApplicationDatabase,
+  source: Record<string, string | undefined> = process.env,
+  options: {
+    batchLimit?: number;
+    clock?: () => Date;
+    report?: WhatsAppFailureLogger;
+    request?: typeof fetch;
+    timeoutMs?: number;
+  } = {},
+): Promise<DueNotificationsResult> {
+  const batchLimit = Math.max(1, Math.min(options.batchLimit ?? 25, 100));
+  const clock = options.clock ?? (() => new Date());
+  const report = options.report ?? logWhatsAppFailure;
+  const request = options.request ?? fetch;
+  const timeoutMs = options.timeoutMs ?? 15_000;
+  const db = getDatabase();
+  const appUrl = source.APP_URL ?? "http://localhost:3000";
+
+  let emailCount = 0;
+  if (appointmentEmailQueueEnabled(source)) {
+    const sender = localEmailPreviewEnabled(source) ? createLocalPreviewEmailSender() : createResendEmailSender(source, request);
+    const delivery = createEmailDelivery(db, sender, createContactProtection(source.BOOKING_DATA_KEY), appUrl, source, clock);
+    if (remindersEnabled(source)) {
+      for (let i = 0; i < batchLimit; i++) {
+        if (!await delivery.runOnce()) break;
+        emailCount++;
+      }
+    } else {
+      for (const event of ["booking_created", "appointment_cancelled", "appointment_rescheduled"] as const) {
+        while (emailCount < batchLimit && await delivery.runOnce(event)) {
+          emailCount++;
+        }
+      }
+    }
+  }
+
+  let whatsappCount = 0;
+  let phoneResolver: ((appointmentId: string) => Promise<string | null>) | undefined;
+  const getPhoneResolver = () => {
+    phoneResolver ??= createAppointmentPhoneResolver(db, createContactProtection(source.BOOKING_DATA_KEY));
+    return phoneResolver;
+  };
+
+  let bookingConfig: MetaConfig | null = null;
+  try {
+    bookingConfig = readWhatsAppConfig(source);
+  } catch {
+    bookingConfig = null;
+  }
+
+  if (bookingConfig && whatsappCount < batchLimit) {
+    const resolveRecipient = bookingConfig.recipientMode === "dynamic" && !bookingConfig.fixedRecipient
+      ? getPhoneResolver()
+      : undefined;
+    const bookingDelivery = createWhatsAppDelivery(
+      db,
+      createMetaWhatsApp(bookingConfig, request, timeoutMs),
+      clock,
+      report,
+      resolveRecipient,
+      appUrl,
+    );
+    while (whatsappCount < batchLimit && await bookingDelivery.runOnce("booking_created")) {
+      whatsappCount++;
+    }
+
+    let reminderTemplate: { name: string; language: string } | null = null;
+    try {
+      reminderTemplate = readWhatsAppReminderTemplate(source);
+    } catch {
+      reminderTemplate = null;
+    }
+    if (remindersEnabled(source) && reminderTemplate && whatsappCount < batchLimit) {
+      const reminderDelivery = createWhatsAppDelivery(
+        db,
+        createMetaReminderWhatsApp(bookingConfig, reminderTemplate, request, timeoutMs),
+        clock,
+        report,
+        resolveRecipient,
+        appUrl,
+      );
+      for (const event of REMINDER_EVENTS) {
+        while (whatsappCount < batchLimit && await reminderDelivery.runOnce(event)) {
+          whatsappCount++;
+        }
+      }
+    }
+  }
+
+  let conversationConfig: ReturnType<typeof readConversationMetaConfig> = null;
+  try {
+    conversationConfig = readConversationMetaConfig(source);
+  } catch {
+    conversationConfig = null;
+  }
+  if (conversationConfig && whatsappCount < batchLimit) {
+    const cancelDelivery = createWhatsAppDelivery(
+      db,
+      createMetaCancellationSender(conversationConfig, request, timeoutMs),
+      clock,
+      report,
+      getPhoneResolver(),
+      appUrl,
+    );
+    while (whatsappCount < batchLimit && await cancelDelivery.runOnce("appointment_cancelled")) {
+      whatsappCount++;
+    }
+  }
+
+  return { email: emailCount, whatsapp: whatsappCount };
 }

@@ -9,6 +9,7 @@ import { BookingError, patientCancellationSchema, type CancellationReceipt, type
 import type { BookingCancellationEvents } from "./events";
 import { verifiedPatientEmail } from "./access";
 import { isLateCancellation } from "./cancellation-policy";
+import { suppressPendingReminders } from "@/modules/notifications/reminders";
 
 type PatientAccess = { requirePatientAccess(headers: Headers): Promise<PatientPrincipal> };
 type Transaction = Parameters<Parameters<ApplicationDatabase["transaction"]>[0]>[0];
@@ -53,8 +54,12 @@ export async function readWhatsAppCancellableAppointments(tx: Transaction, patie
 }
 
 export function cancelWhatsAppAppointment(tx: Transaction, patient: WhatsAppBookingPrincipal, appointmentId: string, clock: () => Date) {
-  // The conversation sends a direct reply after this transaction commits.
-  return cancelPatientAppointment(tx, patient, appointmentId, clock);
+  // The conversation sends a direct reply after this transaction commits; suppress any pending reminders atomically.
+  return cancelPatientAppointment(tx, patient, appointmentId, clock, {
+    async cancelled(innerTx, event) {
+      await suppressPendingReminders(innerTx, event.appointmentId, event.at);
+    },
+  });
 }
 
 export function createPatientCancellationService(db: ApplicationDatabase, access: PatientAccess, clock = () => new Date(), events: BookingCancellationEvents = {}) {
