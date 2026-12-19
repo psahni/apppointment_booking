@@ -550,7 +550,7 @@ describe("Automated 24h & 2h appointment reminders (#82)", () => {
     "EMAIL_DELIVERY_ON",
     "WHATSAPP_ENABLED",
     "WHATSAPP_REMINDER_TEMPLATE_NAME",
-    "WHATSAPP_REMINDER_TEMPLATE_LANGUAGE",
+    "WHATSAPP_TEMPLATE_LANGUAGE",
   ] as const;
 
   async function withReminderEnv(overrides: Partial<Record<(typeof reminderEnvKeys)[number], string>>, run: () => Promise<void>) {
@@ -626,7 +626,7 @@ describe("Automated 24h & 2h appointment reminders (#82)", () => {
       EMAIL_DELIVERY_ON: "true",
       WHATSAPP_ENABLED: "true",
       WHATSAPP_REMINDER_TEMPLATE_NAME: "appointment_reminder",
-      WHATSAPP_REMINDER_TEMPLATE_LANGUAGE: "en",
+      WHATSAPP_TEMPLATE_LANGUAGE: "en",
     }, async () => {
       // ctx.clock is before 2026-11-10 (>48h out -> both 24h & 2h eligible).
       const booking = makeBookingService();
@@ -676,7 +676,7 @@ describe("Automated 24h & 2h appointment reminders (#82)", () => {
       EMAIL_DELIVERY_ON: "true",
       WHATSAPP_ENABLED: "true",
       WHATSAPP_REMINDER_TEMPLATE_NAME: "appointment_reminder",
-      WHATSAPP_REMINDER_TEMPLATE_LANGUAGE: "en",
+      WHATSAPP_TEMPLATE_LANGUAGE: "en",
     }, async () => {
       const booking = makeBookingService();
       const doctor = makeDoctorService();
@@ -732,7 +732,7 @@ describe("Automated 24h & 2h appointment reminders (#82)", () => {
       EMAIL_DELIVERY_ON: "true",
       WHATSAPP_ENABLED: "true",
       WHATSAPP_REMINDER_TEMPLATE_NAME: "appointment_reminder",
-      WHATSAPP_REMINDER_TEMPLATE_LANGUAGE: "en",
+      WHATSAPP_TEMPLATE_LANGUAGE: "en",
     }, async () => {
       const booking = makeBookingService();
       const visit = await booking.bookPatient(ctx.credentials.patient, { ...input(`${date}T09:00:00Z`), phone: "+91 98765 00111", whatsappConsent: true });
@@ -771,7 +771,7 @@ describe("Automated 24h & 2h appointment reminders (#82)", () => {
       EMAIL_DELIVERY_ON: "true",
       WHATSAPP_ENABLED: "true",
       WHATSAPP_REMINDER_TEMPLATE_NAME: "appointment_reminder",
-      WHATSAPP_REMINDER_TEMPLATE_LANGUAGE: "en",
+      WHATSAPP_TEMPLATE_LANGUAGE: "en",
     }, async () => {
       const booking = makeBookingService();
       const visit = await booking.bookPatient(ctx.credentials.patient, { ...input(`${date}T09:00:00Z`), phone: "+91 98765 00111", whatsappConsent: true });
@@ -810,7 +810,6 @@ describe("Automated 24h & 2h appointment reminders (#82)", () => {
         WHATSAPP_TEMPLATE_LANGUAGE: "en",
         WHATSAPP_TEMPLATE_MODE: "appointment",
         WHATSAPP_REMINDER_TEMPLATE_NAME: "appointment_reminder",
-        WHATSAPP_REMINDER_TEMPLATE_LANGUAGE: "en",
       };
 
       // 1. Before 24h trigger (2026-11-08T09:00:00Z): nothing due.

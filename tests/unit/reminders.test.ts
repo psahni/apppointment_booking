@@ -54,14 +54,14 @@ describe("Reminder scheduling & configuration (#82)", () => {
     });
     expect(readWhatsAppReminderTemplate({
       WHATSAPP_REMINDER_TEMPLATE_NAME: "appointment_reminder",
-      WHATSAPP_REMINDER_TEMPLATE_LANGUAGE: "en_GB",
+      WHATSAPP_TEMPLATE_LANGUAGE: "en_GB",
     })).toEqual({ name: "appointment_reminder", language: "en_GB" });
 
     expect(() => readWhatsAppReminderTemplate({ WHATSAPP_REMINDER_TEMPLATE_NAME: "bad secret value!" }))
       .toThrow("Invalid WhatsApp reminder template configuration. See .env.example.");
     expect(() => readWhatsAppReminderTemplate({
       WHATSAPP_REMINDER_TEMPLATE_NAME: "appointment_reminder",
-      WHATSAPP_REMINDER_TEMPLATE_LANGUAGE: "bad-lang",
+      WHATSAPP_TEMPLATE_LANGUAGE: "bad-lang",
     })).toThrow("Invalid WhatsApp reminder template configuration. See .env.example.");
 
     expect(whatsappRemindersQueueEnabled({ CRON_SECRET: "super-secret-token", WHATSAPP_ENABLED: "true" })).toBe(false);
