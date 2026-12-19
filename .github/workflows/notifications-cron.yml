@@ -21,8 +21,8 @@ jobs:
           NOTIFICATIONS_CRON_URL: ${{ secrets.NOTIFICATIONS_CRON_URL }}
           NOTIFICATIONS_CRON_SECRET: ${{ secrets.NOTIFICATIONS_CRON_SECRET }}
         run: |
-          if [ -z "$NOTIFICATIONS_CRON_URL" ] || [ -z "$NOTIFICATIONS_CRON_SECRET" ]; then
-            echo "Skipping dispatch: set NOTIFICATIONS_CRON_URL and NOTIFICATIONS_CRON_SECRET repository secrets to enable."
+          if [ -z "$NOTIFICATIONS_CRON_URL" ] || [ -z "$NOTIFICATIONS_CRON_SECRET" ] || [ "$NOTIFICATIONS_CRON_SECRET" = "0" ]; then
+            echo "Skipping dispatch: set NOTIFICATIONS_CRON_URL and a non-zero NOTIFICATIONS_CRON_SECRET repository secret to enable."
             exit 0
           fi
 

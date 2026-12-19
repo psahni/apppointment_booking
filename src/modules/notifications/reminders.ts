@@ -27,8 +27,13 @@ export function reminderLeadLabel(event: ReminderEvent): "24 hours" | "2 hours" 
   return event === "reminder_24h" ? "24 hours" : "2 hours";
 }
 
+export function readCronSecret(source: Record<string, string | undefined> = process.env): string | null {
+  const value = source.CRON_SECRET?.trim();
+  return value && value !== "0" ? value : null;
+}
+
 export function remindersEnabled(source: Record<string, string | undefined> = process.env): boolean {
-  return source.REMINDERS_ENABLED === "true";
+  return readCronSecret(source) !== null;
 }
 
 export function readWhatsAppReminderTemplate(

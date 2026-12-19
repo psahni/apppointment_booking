@@ -3,8 +3,13 @@ import { timingSafeEqual } from "node:crypto";
 import { jsonPrivate } from "@/platform/http";
 import type { DueNotificationsResult } from "./dispatch";
 
-export function isAuthorizedCronRequest(request: Request, secret: string | undefined): boolean {
+function activeSecret(secret: string | undefined): string | null {
   const expected = secret?.trim();
+  return expected && expected !== "0" ? expected : null;
+}
+
+export function isAuthorizedCronRequest(request: Request, secret: string | undefined): boolean {
+  const expected = activeSecret(secret);
   if (!expected) return false;
   const header = request.headers.get("authorization");
   if (!header || !header.startsWith("Bearer ")) return false;
@@ -23,7 +28,7 @@ export function createCronNotificationsHandler(
     if (request.method !== "GET" && request.method !== "POST") {
       return jsonPrivate({ error: "Method not allowed." }, 405);
     }
-    const secret = getSecret()?.trim();
+    const secret = activeSecret(getSecret());
     if (!secret) {
       return jsonPrivate({ error: "Scheduled dispatch is not configured." }, 503);
     }

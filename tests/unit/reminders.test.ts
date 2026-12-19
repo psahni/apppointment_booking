@@ -3,6 +3,7 @@ import { createCronNotificationsHandler, isAuthorizedCronRequest } from "@/modul
 import { createMetaReminderWhatsApp, readWhatsAppConfig } from "@/modules/notifications/meta";
 import {
   computeReminderSchedule,
+  readCronSecret,
   readWhatsAppReminderTemplate,
   REMINDER_GRACE_MS,
   remindersEnabled,
@@ -35,10 +36,16 @@ describe("Reminder scheduling & configuration (#82)", () => {
     expect(computeReminderSchedule(startsAt, new Date("2026-12-21T07:50:00.000Z"))).toEqual([]);
   });
 
-  it("guards reminders off by default and validates WhatsApp reminder template settings without leaking secrets", () => {
+  it("uses CRON_SECRET as the single switch (unset/blank/0 = disabled) and validates WhatsApp reminder template settings without leaking secrets", () => {
+    expect(readCronSecret({})).toBeNull();
+    expect(readCronSecret({ CRON_SECRET: "" })).toBeNull();
+    expect(readCronSecret({ CRON_SECRET: "   " })).toBeNull();
+    expect(readCronSecret({ CRON_SECRET: "0" })).toBeNull();
+    expect(readCronSecret({ CRON_SECRET: "super-secret-token" })).toBe("super-secret-token");
+
     expect(remindersEnabled({})).toBe(false);
-    expect(remindersEnabled({ REMINDERS_ENABLED: "false" })).toBe(false);
-    expect(remindersEnabled({ REMINDERS_ENABLED: "true" })).toBe(true);
+    expect(remindersEnabled({ CRON_SECRET: "0" })).toBe(false);
+    expect(remindersEnabled({ CRON_SECRET: "super-secret-token" })).toBe(true);
 
     expect(readWhatsAppReminderTemplate({})).toBeNull();
     expect(readWhatsAppReminderTemplate({ WHATSAPP_REMINDER_TEMPLATE_NAME: "appointment_reminder" })).toEqual({
@@ -57,14 +64,14 @@ describe("Reminder scheduling & configuration (#82)", () => {
       WHATSAPP_REMINDER_TEMPLATE_LANGUAGE: "bad-lang",
     })).toThrow("Invalid WhatsApp reminder template configuration. See .env.example.");
 
-    expect(whatsappRemindersQueueEnabled({ REMINDERS_ENABLED: "true", WHATSAPP_ENABLED: "true" })).toBe(false);
+    expect(whatsappRemindersQueueEnabled({ CRON_SECRET: "super-secret-token", WHATSAPP_ENABLED: "true" })).toBe(false);
     expect(whatsappRemindersQueueEnabled({
-      REMINDERS_ENABLED: "true",
+      CRON_SECRET: "super-secret-token",
       WHATSAPP_ENABLED: "true",
       WHATSAPP_REMINDER_TEMPLATE_NAME: "appointment_reminder",
     })).toBe(true);
     expect(whatsappRemindersQueueEnabled({
-      REMINDERS_ENABLED: "false",
+      CRON_SECRET: "0",
       WHATSAPP_ENABLED: "true",
       WHATSAPP_REMINDER_TEMPLATE_NAME: "appointment_reminder",
     })).toBe(false);
@@ -146,6 +153,13 @@ describe("Cron notifications HTTP endpoint (#82)", () => {
     const sweep = vi.fn(async () => ({ email: 2, whatsapp: 1 }));
     const unconfigured = createCronNotificationsHandler(sweep, () => undefined);
     expect((await unconfigured(new Request("http://localhost/api/cron/notifications", { method: "POST" }))).status).toBe(503);
+
+    const disabledZero = createCronNotificationsHandler(sweep, () => "0");
+    expect((await disabledZero(new Request("http://localhost/api/cron/notifications", {
+      method: "POST",
+      headers: { authorization: "Bearer 0" },
+    }))).status).toBe(503);
+    expect(isAuthorizedCronRequest(new Request("http://localhost/api/cron/notifications", { headers: { authorization: "Bearer 0" } }), "0")).toBe(false);
 
     const handler = createCronNotificationsHandler(sweep, () => "super-secret-cron-token");
     expect(isAuthorizedCronRequest(new Request("http://localhost/api/cron/notifications", { headers: { authorization: "Bearer super-secret-cron-token" } }), "super-secret-cron-token")).toBe(true);

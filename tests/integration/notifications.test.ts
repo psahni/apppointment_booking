@@ -546,7 +546,7 @@ describe("Resend appointment email outbox", () => {
 
 describe("Automated 24h & 2h appointment reminders (#82)", () => {
   const reminderEnvKeys = [
-    "REMINDERS_ENABLED",
+    "CRON_SECRET",
     "EMAIL_DELIVERY_ON",
     "WHATSAPP_ENABLED",
     "WHATSAPP_REMINDER_TEMPLATE_NAME",
@@ -622,7 +622,7 @@ describe("Automated 24h & 2h appointment reminders (#82)", () => {
 
   it("atomically enqueues 24h & 2h reminders for consented web bookings, skips WhatsApp for clinic bookings, and skips short-lead reminders", async () => {
     await withReminderEnv({
-      REMINDERS_ENABLED: "true",
+      CRON_SECRET: "synthetic-cron-secret",
       EMAIL_DELIVERY_ON: "true",
       WHATSAPP_ENABLED: "true",
       WHATSAPP_REMINDER_TEMPLATE_NAME: "appointment_reminder",
@@ -672,7 +672,7 @@ describe("Automated 24h & 2h appointment reminders (#82)", () => {
 
   it("suppresses pending reminders on patient cancel, staff cancel, completed, no_show, and WhatsApp consent withdrawal", async () => {
     await withReminderEnv({
-      REMINDERS_ENABLED: "true",
+      CRON_SECRET: "synthetic-cron-secret",
       EMAIL_DELIVERY_ON: "true",
       WHATSAPP_ENABLED: "true",
       WHATSAPP_REMINDER_TEMPLATE_NAME: "appointment_reminder",
@@ -728,7 +728,7 @@ describe("Automated 24h & 2h appointment reminders (#82)", () => {
 
   it("reschedules reminders atomically without duplicates and suppresses them when moved to short lead time", async () => {
     await withReminderEnv({
-      REMINDERS_ENABLED: "true",
+      CRON_SECRET: "synthetic-cron-secret",
       EMAIL_DELIVERY_ON: "true",
       WHATSAPP_ENABLED: "true",
       WHATSAPP_REMINDER_TEMPLATE_NAME: "appointment_reminder",
@@ -765,9 +765,9 @@ describe("Automated 24h & 2h appointment reminders (#82)", () => {
     });
   });
 
-  it("dispatches due reminders safely with SKIP LOCKED concurrency, enforces REMINDERS_ENABLED guard, suppresses late runs, and applies retry backoff", async () => {
+  it("dispatches due reminders safely with SKIP LOCKED concurrency, enforces CRON_SECRET guard, suppresses late runs, and applies retry backoff", async () => {
     await withReminderEnv({
-      REMINDERS_ENABLED: "true",
+      CRON_SECRET: "synthetic-cron-secret",
       EMAIL_DELIVERY_ON: "true",
       WHATSAPP_ENABLED: "true",
       WHATSAPP_REMINDER_TEMPLATE_NAME: "appointment_reminder",
@@ -796,7 +796,7 @@ describe("Automated 24h & 2h appointment reminders (#82)", () => {
       });
 
       const sweepEnv: Record<string, string> = {
-        REMINDERS_ENABLED: "true",
+        CRON_SECRET: "synthetic-cron-secret",
         EMAIL_DELIVERY_ON: "true",
         RESEND_API_KEY: "re_synthetic_test_key",
         EMAIL_FROM: "Booking Test <no-reply@example.test>",
@@ -822,8 +822,8 @@ describe("Automated 24h & 2h appointment reminders (#82)", () => {
       expect(metaCalls).toHaveLength(0);
       expect(emailCalls).toHaveLength(0);
 
-      // 2. When REMINDERS_ENABLED=false at 24h trigger time, reminders are NOT dispatched.
-      const disabledSweep = await runDueNotifications(() => ctx.database.db, { ...sweepEnv, REMINDERS_ENABLED: "false" }, {
+      // 2. When CRON_SECRET is "0" (disabled) at 24h trigger time, reminders are NOT dispatched.
+      const disabledSweep = await runDueNotifications(() => ctx.database.db, { ...sweepEnv, CRON_SECRET: "0" }, {
         clock: () => new Date("2026-11-09T09:05:00.000Z"),
         request: mockFetch,
       });
