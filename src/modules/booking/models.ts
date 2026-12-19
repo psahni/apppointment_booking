@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+export const E164_PHONE_REGEX = /^\+[1-9]\d{6,14}$/;
+export const WHATSAPP_PHONE_REQUIRED_MESSAGE = "Include your country code (for example, +91 98765 43210) to receive WhatsApp notifications.";
+
 const name = z.string().trim().min(1).max(100).refine((value) =>
   !Array.from(value).some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127), "Use a name without control characters.");
 const email = z.string().trim().toLowerCase().max(254).pipe(z.email());
@@ -16,7 +19,16 @@ const bookingFields = {
   }, "Choose a supported appointment date.").transform((value) => new Date(value).toISOString()),
   name, phone,
 };
-export const patientBookingSchema = z.object({ ...bookingFields, whatsappConsent: z.boolean().default(false) }).strict();
+export const patientBookingDetailsSchema = z.object({ name, phone, whatsappConsent: z.boolean().default(false) }).strict().superRefine((value, ctx) => {
+  if (value.whatsappConsent && !E164_PHONE_REGEX.test(value.phone)) {
+    ctx.addIssue({ code: "custom", path: ["phone"], message: WHATSAPP_PHONE_REQUIRED_MESSAGE });
+  }
+});
+export const patientBookingSchema = z.object({ ...bookingFields, whatsappConsent: z.boolean().default(false) }).strict().superRefine((value, ctx) => {
+  if (value.whatsappConsent && !E164_PHONE_REGEX.test(value.phone)) {
+    ctx.addIssue({ code: "custom", path: ["phone"], message: WHATSAPP_PHONE_REQUIRED_MESSAGE });
+  }
+});
 export const patientCancellationSchema = z.object({ appointmentId: z.uuid() }).strict();
 export type CancellationReceipt = { id: string; status: "cancelled" };
 export const clinicBookingSchema = z.object({ ...bookingFields, email }).strict();

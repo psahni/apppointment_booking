@@ -34,11 +34,11 @@
 <rect x="400" y="356" width="520" height="86" rx="16" fill="#183B37" stroke="#183B37" stroke-width="1.6" />
 <path d="M 418 358 Q 660.0 355 902 357" fill="none" stroke="#183B37" stroke-width="0.65" opacity="0.35" />
 <text x="660" y="372" fill="#FFFFFF" font-size="19" text-anchor="middle"><tspan x="660" dy="19">2. Post-Commit Dispatcher (outside DB transaction)</tspan></text>
-<text x="660" y="406" fill="#C8DAD2" font-size="14" text-anchor="middle"><tspan x="660" dy="14">Checks WHATSAPP_ENABLED &amp; WHATSAPP_RECIPIENT_MODE</tspan></text>
+<text x="660" y="406" fill="#C8DAD2" font-size="14" text-anchor="middle"><tspan x="660" dy="14">Checks WHATSAPP_ENABLED &amp; WHATSAPP_TEST_RECIPIENT</tspan></text>
 <polyline points="530,442 530,468 246,468 246,494" fill="none" stroke="#176F64" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)" />
-<text x="262" y="446" fill="#176F64" font-size="14" text-anchor="start"><tspan x="262" dy="14">mode = &quot;test&quot; (default)</tspan></text>
+<text x="262" y="446" fill="#176F64" font-size="14" text-anchor="start"><tspan x="262" dy="14">TEST_RECIPIENT set</tspan></text>
 <polyline points="790,442 790,468 868,468 868,494" fill="none" stroke="#176F64" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)" />
-<text x="806" y="446" fill="#176F64" font-size="14" text-anchor="start"><tspan x="806" dy="14">mode = &quot;dynamic&quot;</tspan></text>
+<text x="806" y="446" fill="#176F64" font-size="14" text-anchor="start"><tspan x="806" dy="14">TEST_RECIPIENT blank</tspan></text>
 <rect x="56" y="500" width="380" height="408" rx="16" fill="#F8FAF9" stroke="#C8DAD2" stroke-width="1.6" stroke-dasharray="8 6" />
 <text x="78" y="516" fill="#687D78" font-size="13" text-anchor="start"><tspan x="78" dy="13">MODE = &quot;test&quot; (PHASE 1 DEFAULT)</tspan></text>
 <rect x="78" y="548" width="336" height="104" rx="16" fill="#FFFFFF" stroke="#176F64" stroke-width="1.6" />

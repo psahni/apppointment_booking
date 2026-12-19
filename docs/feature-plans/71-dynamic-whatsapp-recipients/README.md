@@ -25,12 +25,11 @@ Let consented web bookings send WhatsApp confirmations to the **patient's own ph
 ## 2. Scope
 
 ### In scope
-- Support two explicit WhatsApp modes via `WHATSAPP_RECIPIENT_MODE`:
-  - `test` *(default)*: keeps today's Phase 1 test-recipient behavior (dev/test/preview only; blocked in production).
-  - `dynamic`: sends to the patient's own E.164 phone number via `WHATSAPP_PHONE_NUMBER_ID` (allowed in dev, preview, and production).
-- Keep `WHATSAPP_TEST_RECIPIENT` strictly as a **non-production safety override** (redirects messages during dev/preview testing; rejected if accidentally configured in production).
+- **Zero new environment variables** — uses the existing `WHATSAPP_TEST_RECIPIENT` + `WHATSAPP_PHONE_NUMBER_ID`:
+  - **Dynamic mode** (`WHATSAPP_TEST_RECIPIENT` blank/unset): sends to the patient's own E.164 phone number via `WHATSAPP_PHONE_NUMBER_ID` (allowed in dev, preview, and production).
+  - **Non-production safety override** (`WHATSAPP_TEST_RECIPIENT` set): redirects all sends to `WHATSAPP_TEST_RECIPIENT` in dev/test/preview; rejected (fail closed) if accidentally set in production.
 - Decrypt the booking's saved phone number using the existing `BOOKING_DATA_KEY` contact-protection helper and validate E.164 format (`+countrycode`, 7–15 digits).
-- If a phone number is missing a country code / not valid E.164, keep the booking confirmed, skip calling Meta, and safely mark the notification as `failed` (`INVALID_WHATSAPP_RECIPIENT`, non-retryable).
+- Require a valid international E.164 phone number (`+countrycode`, 7–15 digits) right on `/book` and `/api/patient/bookings` whenever the patient checks WhatsApp notifications, while keeping the dispatch-time `INVALID_WHATSAPP_RECIPIENT` safety guard for any legacy database rows.
 - Update `/book` consent wording to reflect live vs. test-only mode and show a helpful country-code format hint.
 - Keep all Meta credentials server-side and all patient phone numbers redacted from logs and error messages.
 
@@ -55,13 +54,12 @@ No new encryption is introduced by **#71** — it reuses the existing helper in 
 
 ## 4. Technical Design
 
-### Operating Modes (`src/modules/notifications/meta.ts`)
+### Operating Modes (`src/modules/notifications/meta.ts`) — Zero New Env Vars
 
-| Mode (`WHATSAPP_RECIPIENT_MODE`) | Allowed Environments | Meta Sender ID | Recipient |
+| `WHATSAPP_TEST_RECIPIENT` | Allowed Environments | Meta Sender ID | Recipient |
 | :--- | :--- | :--- | :--- |
-| `test` *(default)* | Dev, Test, Vercel Preview *(Production rejected)* | `WHATSAPP_TEST_PHONE_NUMBER_ID` | `WHATSAPP_TEST_RECIPIENT` |
-| `dynamic` *(no test override)* | Dev, Test, Vercel Preview, **Production** | `WHATSAPP_PHONE_NUMBER_ID` | Patient's decrypted E.164 phone |
-| `dynamic` + `WHATSAPP_TEST_RECIPIENT` set | Dev, Test, Vercel Preview *(Production rejected — fail closed)* | `WHATSAPP_PHONE_NUMBER_ID` | `WHATSAPP_TEST_RECIPIENT` *(safety redirect)* |
+| **Blank / unset** *(Dynamic Phase 2)* | Dev, Test, Vercel Preview, **Production** | `WHATSAPP_PHONE_NUMBER_ID` | Patient's decrypted E.164 phone |
+| **Set (`+countrycode`)** *(Safety override)* | Dev, Test, Vercel Preview *(Production rejected — fail closed)* | `WHATSAPP_TEST_PHONE_NUMBER_ID` (or `WHATSAPP_PHONE_NUMBER_ID`) | `WHATSAPP_TEST_RECIPIENT` |
 
 ### Step-by-Step Request Flow
 1. **Booking transaction (`POST /api/patient/bookings`):** Unchanged. Commits the appointment (`contact_ciphertext`), consent record (`whatsapp_consents`), and pending `notifications` row (`channel = "whatsapp"`, `event = "booking_created"`).
@@ -86,7 +84,7 @@ No new encryption is introduced by **#71** — it reuses the existing helper in 
 3. `src/modules/notifications/dispatch.ts` — wire `createContactProtection` phone resolver in `createPostBookingWhatsApp` for `dynamic` mode.
 4. `src/modules/booking/doctor-appointments.ts` — align staff retry availability check and error wording across both modes.
 5. `src/app/book/page.tsx`, `booking-form.tsx`, `booking-details.tsx`, `booking-review.tsx` — live vs. test consent wording + country-code hint.
-6. `.env.example` — document `WHATSAPP_RECIPIENT_MODE`.
+6. `.env.example` — document dynamic vs. non-production `WHATSAPP_TEST_RECIPIENT` behavior (zero new env vars).
 7. `tests/unit/whatsapp.test.ts` & `tests/integration/notifications.test.ts` — unit & real-Postgres coverage for all new paths.
 
 ---

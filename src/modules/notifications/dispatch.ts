@@ -14,6 +14,14 @@ import { createMetaCancellationSender, readConversationMetaConfig } from "./meta
 
 export const REQUEST_SEND_TIMEOUT_MS = 3_000;
 
+function createAppointmentPhoneResolver(db: ApplicationDatabase, protection: ReturnType<typeof createContactProtection>) {
+  return async (id: string) => {
+    const [appointment] = await db.select({ contactCiphertext: appointments.contactCiphertext })
+      .from(appointments).where(eq(appointments.id, id));
+    return appointment ? protection.decrypt(id, appointment.contactCiphertext).phone : null;
+  };
+}
+
 export function createPostBookingWhatsApp(
   getDatabase: () => ApplicationDatabase,
   source: Record<string, string | undefined> = process.env,
@@ -23,8 +31,12 @@ export function createPostBookingWhatsApp(
 ) {
   return async (receipt: Pick<BookingReceipt, "id">): Promise<void> => {
     let config: MetaConfig | null;
+    let protection: ReturnType<typeof createContactProtection> | undefined;
     try {
       config = readWhatsAppConfig(source);
+      if (config && config.recipientMode === "dynamic" && !config.fixedRecipient) {
+        protection = createContactProtection(source.BOOKING_DATA_KEY);
+      }
     } catch {
       // Configuration errors happen before a provider call, so staff can safely retry after fixing settings.
       try {
@@ -37,7 +49,9 @@ export function createPostBookingWhatsApp(
     }
     if (!config) return;
     try {
-      await createWhatsAppDelivery(getDatabase(), getSender(config), clock, report).sendForAppointmentEvent(receipt.id, "booking_created");
+      const db = getDatabase();
+      const resolveRecipient = protection ? createAppointmentPhoneResolver(db, protection) : undefined;
+      await createWhatsAppDelivery(db, getSender(config), clock, report, resolveRecipient).sendForAppointmentEvent(receipt.id, "booking_created");
     } catch {
       report({ appointmentId: receipt.id, status: "uncertain", code: "REQUEST_DELIVERY_FAILED" });
     }
@@ -75,12 +89,7 @@ export function createPostNotificationDispatcher(
       const config = readConversationMetaConfig(source);
       if (!config) return;
       const db = getDatabase();
-      const protection = createContactProtection(source.BOOKING_DATA_KEY);
-      const resolveRecipient = async (id: string) => {
-        const [appointment] = await db.select({ contactCiphertext: appointments.contactCiphertext })
-          .from(appointments).where(eq(appointments.id, id));
-        return appointment ? protection.decrypt(id, appointment.contactCiphertext).phone : null;
-      };
+      const resolveRecipient = createAppointmentPhoneResolver(db, createContactProtection(source.BOOKING_DATA_KEY));
       await createWhatsAppDelivery(db, createMetaCancellationSender(config, fetch, REQUEST_SEND_TIMEOUT_MS), clock, report, resolveRecipient)
         .sendForAppointmentEvent(appointmentId, "appointment_cancelled");
     } catch {

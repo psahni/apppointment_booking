@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { createContactProtection } from "@/modules/booking/contact-protection";
-import { clinicBookingSchema, patientBookingSchema } from "@/modules/booking/models";
+import { clinicBookingSchema, patientBookingDetailsSchema, patientBookingSchema, WHATSAPP_PHONE_REQUIRED_MESSAGE } from "@/modules/booking/models";
 
 const key = randomBytes(32).toString("base64");
 const contact = { name: "Synthetic Patient", email: "patient@example.test", phone: "+919876543210" };
@@ -50,5 +50,18 @@ describe("booking input validation", () => {
   it.each([{ requestId: "invalid" }, { startsAt: "2026-11-10T09:00:00" }, { startsAt: "0000-11-10T09:00:00Z" }, { name: "" }, { name: "A\nB" },
     { email: "invalid" }, { phone: "1234" }, { phone: "1234567890123456" }, { phone: "call-me" }])("rejects invalid booking details", (change) => {
     expect(clinicBookingSchema.safeParse({ ...input, ...change }).success).toBe(false);
+  });
+  it("requires an E.164 country code when WhatsApp notifications are requested, but allows local numbers without consent", () => {
+    const { email: _, ...patient } = input; void _;
+    expect(patientBookingSchema.safeParse({ ...patient, phone: "9876543210", whatsappConsent: false }).success).toBe(true);
+    expect(patientBookingSchema.safeParse({ ...patient, phone: "+91 98765 43210", whatsappConsent: true }).success).toBe(true);
+    for (const badPhone of ["9876543210", "+0123456789"]) {
+      const bookingResult = patientBookingSchema.safeParse({ ...patient, phone: badPhone, whatsappConsent: true });
+      expect(bookingResult.success).toBe(false);
+      if (!bookingResult.success) expect(bookingResult.error.issues[0]?.message).toBe(WHATSAPP_PHONE_REQUIRED_MESSAGE);
+      const detailsResult = patientBookingDetailsSchema.safeParse({ name: patient.name, phone: badPhone, whatsappConsent: true });
+      expect(detailsResult.success).toBe(false);
+      if (!detailsResult.success) expect(detailsResult.error.issues[0]?.message).toBe(WHATSAPP_PHONE_REQUIRED_MESSAGE);
+    }
   });
 });

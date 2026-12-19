@@ -5,13 +5,16 @@ import { SchedulingError } from "@/modules/scheduling/models";
 import type { createHostedBookingService } from "./hosted";
 import type { createBookingService } from "./service";
 import type { BookingReceipt } from "./models";
-import { BookingError } from "./models";
+import { BookingError, WHATSAPP_PHONE_REQUIRED_MESSAGE } from "./models";
 import { isTrustedOrigin, jsonPrivate } from "@/platform/http";
 
 function failure(error: unknown) {
   if (isAPIError(error) && error.status === "UNAUTHORIZED") return jsonPrivate({ code: "SIGN_IN_REQUIRED", error: "Sign in to book an appointment." }, 401);
   if (error instanceof BookingError) return jsonPrivate({ code: error.code, error: error.message }, error.statusCode);
   if (error instanceof SchedulingError) return jsonPrivate({ error: error.message }, error.statusCode);
+  if (error instanceof ZodError && error.issues.some((issue) => issue.message === WHATSAPP_PHONE_REQUIRED_MESSAGE)) {
+    return jsonPrivate({ error: WHATSAPP_PHONE_REQUIRED_MESSAGE }, 400);
+  }
   if (error instanceof ZodError || error instanceof SyntaxError) return jsonPrivate({ error: "Check the date, selected time, name and phone number." }, 400);
   return jsonPrivate({ error: "Booking is temporarily unavailable. Please try again." }, 503);
 }
