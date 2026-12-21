@@ -24,7 +24,6 @@ if (envFile.WHATSAPP_ENABLED !== "true" || !envFile.WHATSAPP_PHONE_NUMBER_ID || 
 
 const reminderTemplateName = (args.template || envFile.WHATSAPP_REMINDER_TEMPLATE_NAME || "appointment_reminder").trim();
 const templateLanguage = (args["template-language"] || envFile.WHATSAPP_TEMPLATE_LANGUAGE || "en_US").trim();
-const reminderLanguage = (args["reminder-language"] || envFile.WHATSAPP_REMINDER_TEMPLATE_LANGUAGE || "").trim();
 const cronSecret = `scenario-cron-${randomBytes(16).toString("hex")}`;
 // Pick dates at least 3 days out so both 24h and 2h reminders are well beyond the 15-minute grace window.
 const dates = args.date ? [args.date] : futureDates(3, 14);
@@ -72,7 +71,6 @@ async function startIsolatedReminderServer() {
     WHATSAPP_TEST_RECIPIENT: "",
     WHATSAPP_TEMPLATE_LANGUAGE: templateLanguage,
     WHATSAPP_REMINDER_TEMPLATE_NAME: reminderTemplateName,
-    ...(reminderLanguage ? { WHATSAPP_REMINDER_TEMPLATE_LANGUAGE: reminderLanguage } : {}),
     CRON_SECRET: cronSecret,
     NEXT_TELEMETRY_DISABLED: "1",
   };

@@ -2,7 +2,7 @@ import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import type { SendResult, WhatsAppSender } from "./meta";
-import { metaErrorSchema, postMetaMessage, sendMetaTemplateMessage } from "./meta-client";
+import { metaErrorSchema, postMetaMessage, sendMetaTemplateWithLanguageFallback } from "./meta-client";
 
 const configSchema = z.object({
   WHATSAPP_ACCESS_TOKEN: z.string().min(1).refine((value) => !/\s/.test(value)),
@@ -11,7 +11,7 @@ const configSchema = z.object({
   WHATSAPP_APP_SECRET: z.string().min(1),
   WHATSAPP_VERIFY_TOKEN: z.string().min(16),
   WHATSAPP_CANCELLATION_TEMPLATE_NAME: z.string().regex(/^[a-z0-9_]+$/).default("appointment_cancelled"),
-  WHATSAPP_CANCELLATION_TEMPLATE_LANGUAGE: z.string().regex(/^[a-z]{2,3}(?:_[A-Z]{2})?$/).default("en_US"),
+  WHATSAPP_TEMPLATE_LANGUAGE: z.string().regex(/^[a-z]{2,3}(?:_[A-Z]{2})?$/).default("en_US"),
 });
 export type ConversationMetaConfig = z.infer<typeof configSchema>;
 
@@ -78,15 +78,15 @@ export function createMetaCancellationSender(config: ConversationMetaConfig, req
     async send(visit, destination): Promise<SendResult> {
       if (!destination || !destination.to || destination.event !== "appointment_cancelled") return { status: "failed", errorCode: "UNSUPPORTED_NOTIFICATION_EVENT" };
       const when = new Intl.DateTimeFormat("en-GB", { timeZone: visit.timezone, dateStyle: "medium", timeStyle: "short" }).format(visit.startsAt);
-      return sendMetaTemplateMessage(
+      return sendMetaTemplateWithLanguageFallback(
         client,
-        {
+        (languageCode) => ({
           messaging_product: "whatsapp",
-          to: destination.to.replace(/^\+/, ""),
+          to: destination.to!.replace(/^\+/, ""),
           type: "template",
           template: {
             name: config.WHATSAPP_CANCELLATION_TEMPLATE_NAME,
-            language: { code: config.WHATSAPP_CANCELLATION_TEMPLATE_LANGUAGE },
+            language: { code: languageCode },
             components: [{
               type: "body",
               parameters: [
@@ -98,7 +98,8 @@ export function createMetaCancellationSender(config: ConversationMetaConfig, req
               ],
             }],
           },
-        },
+        }),
+        config.WHATSAPP_TEMPLATE_LANGUAGE,
         request,
         timeoutMs,
       );

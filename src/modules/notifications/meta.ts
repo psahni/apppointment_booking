@@ -1,7 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { E164_PHONE_REGEX } from "@/modules/booking/models";
-import { sendMetaTemplateMessage } from "./meta-client";
+import { sendMetaTemplateWithLanguageFallback } from "./meta-client";
 import { isReminderEvent, reminderLeadLabel } from "./reminders";
 
 export function isE164Phone(value: string): boolean {
@@ -122,22 +122,28 @@ export function createMetaWhatsApp(config: MetaConfig, request: typeof fetch = f
       if (!recipient || !isE164Phone(recipient)) {
         return { status: "failed", errorCode: "INVALID_WHATSAPP_RECIPIENT", retryable: false };
       }
-      const template: { name: string; language: { code: string }; components?: object[] } = {
-        name: config.WHATSAPP_TEMPLATE_NAME,
-        language: { code: config.WHATSAPP_TEMPLATE_LANGUAGE },
-      };
-      if (config.WHATSAPP_TEMPLATE_MODE === "appointment") {
-        template.components = [{
+      const components = config.WHATSAPP_TEMPLATE_MODE === "appointment"
+        ? [{
           type: "body",
           parameters: [
             { type: "text", text: new Intl.DateTimeFormat("en-GB", { timeZone: visit.timezone, dateStyle: "medium", timeStyle: "short" }).format(visit.startsAt) },
             { type: "text", text: visit.timezone },
           ],
-        }];
-      }
-      return sendMetaTemplateMessage(
+        }]
+        : undefined;
+      return sendMetaTemplateWithLanguageFallback(
         client,
-        { messaging_product: "whatsapp", to: recipient.slice(1), type: "template", template },
+        (languageCode) => ({
+          messaging_product: "whatsapp",
+          to: recipient.slice(1),
+          type: "template",
+          template: {
+            name: config.WHATSAPP_TEMPLATE_NAME,
+            language: { code: languageCode },
+            ...(components ? { components } : {}),
+          },
+        }),
+        config.WHATSAPP_TEMPLATE_LANGUAGE,
         request,
         timeoutMs,
       );
@@ -198,13 +204,7 @@ export function createMetaReminderWhatsApp(
         },
       });
 
-      const primary = await sendMetaTemplateMessage(client, buildPayload(templateConfig.language), request, timeoutMs);
-      // META_132001 means the translation was rejected pre-send (e.g. hello_world uses en_US while custom templates use en).
-      if (primary.status === "failed" && primary.errorCode === "META_132001" && templateConfig.language.includes("_")) {
-        const baseLanguage = templateConfig.language.split("_")[0];
-        return sendMetaTemplateMessage(client, buildPayload(baseLanguage), request, timeoutMs);
-      }
-      return primary;
+      return sendMetaTemplateWithLanguageFallback(client, buildPayload, templateConfig.language, request, timeoutMs);
     },
   };
 }

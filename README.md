@@ -158,7 +158,7 @@ Meta requires an approved template when the clinic starts a WhatsApp conversatio
    > Your clinic appointment scheduled for {{1}} ({{2}}) has been cancelled. Reason: {{3}}. Same-day slots currently available: {{4}}. These are not reserved and may be taken. Choose a time here: {{5}}
 
 4. Enter sample values `26 Nov 2026, 15:30` for `{{1}}`, `Europe/London` for `{{2}}`, `Doctor unavailable` for `{{3}}` (short nonclinical cancellation reason), `15:30, 16:00` for `{{4}}` (same-day available slots, or the no-slots message), and `https://clinic.example/book?date=2026-11-26` for `{{5}}` (booking link). Select **Submit for Review**.
-5. Wait for **Active**. The app defaults are `WHATSAPP_CANCELLATION_TEMPLATE_NAME=appointment_cancelled` and `WHATSAPP_CANCELLATION_TEMPLATE_LANGUAGE=en_US`. Book a demo appointment in WhatsApp, opt in to updates, cancel it as the doctor, and check the patient's chat. Meta template approval and actual sending require the configured sender and credentials.
+5. Wait for **Active**. The app defaults are `WHATSAPP_CANCELLATION_TEMPLATE_NAME=appointment_cancelled` and the shared `WHATSAPP_TEMPLATE_LANGUAGE` (default `en_US`). Book a demo appointment in WhatsApp, opt in to updates, cancel it as the doctor, and check the patient's chat. Meta template approval and actual sending require the configured sender and credentials.
 
 ## Local clinic booking email preview
 

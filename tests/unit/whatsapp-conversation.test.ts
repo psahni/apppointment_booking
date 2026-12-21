@@ -17,7 +17,8 @@ describe("Meta WhatsApp conversation adapter", () => {
   });
   it("requires opt-in and validates server-only settings without echoing values", () => {
     expect(readConversationMetaConfig({ WHATSAPP_CONVERSATION_ENABLED: "false" })).toBeNull();
-    expect(readConversationMetaConfig({ WHATSAPP_CONVERSATION_ENABLED: "true", ...config })).toEqual({ ...config, WHATSAPP_CANCELLATION_TEMPLATE_NAME: "appointment_cancelled", WHATSAPP_CANCELLATION_TEMPLATE_LANGUAGE: "en_US" });
+    expect(readConversationMetaConfig({ WHATSAPP_CONVERSATION_ENABLED: "true", ...config })).toEqual({ ...config, WHATSAPP_CANCELLATION_TEMPLATE_NAME: "appointment_cancelled", WHATSAPP_TEMPLATE_LANGUAGE: "en_US" });
+    expect(readConversationMetaConfig({ WHATSAPP_CONVERSATION_ENABLED: "true", ...config, WHATSAPP_TEMPLATE_LANGUAGE: "en" })).toEqual({ ...config, WHATSAPP_CANCELLATION_TEMPLATE_NAME: "appointment_cancelled", WHATSAPP_TEMPLATE_LANGUAGE: "en" });
     expect(() => readConversationMetaConfig({ WHATSAPP_CONVERSATION_ENABLED: "true", ...config, WHATSAPP_ACCESS_TOKEN: "bad secret" })).toThrow("Invalid WhatsApp conversation configuration");
   });
   it("extracts unique incoming text and button/list replies while ignoring delivery statuses", () => {

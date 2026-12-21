@@ -41,9 +41,7 @@ export function readWhatsAppReminderTemplate(
 ): { name: string; language: string } | null {
   const rawName = source.WHATSAPP_REMINDER_TEMPLATE_NAME?.trim();
   if (!rawName) return null;
-  const rawLanguage = source.WHATSAPP_REMINDER_TEMPLATE_LANGUAGE?.trim()
-    || source.WHATSAPP_TEMPLATE_LANGUAGE?.trim()
-    || "en";
+  const rawLanguage = source.WHATSAPP_TEMPLATE_LANGUAGE?.trim() || "en";
   const name = templateNameSchema.safeParse(rawName);
   const language = templateLanguageSchema.safeParse(rawLanguage);
   if (!name.success || !language.success) {
