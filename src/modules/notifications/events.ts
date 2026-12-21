@@ -7,6 +7,7 @@ import { dayOverrides, reservations } from "@/db/schema/scheduling";
 import { readClinicConfiguration } from "@/modules/clinic/repository";
 import { clinicDate, dayBounds, generateSlotChoices } from "@/modules/scheduling/engine";
 import { appointmentEmailQueueEnabled } from "./email-provider";
+import { enqueueRemindersForBooking, rescheduleRemindersForAppointment, suppressPendingReminders } from "./reminders";
 
 async function computeSameDaySlots(tx: BookingTransaction, startsAt: Date, at: Date): Promise<string[]> {
   const config = await readClinicConfiguration(tx);
@@ -34,10 +35,37 @@ export const whatsappBookingEvents: BookingEvents = {
       await tx.insert(notifications).values({
         channel: "whatsapp",
         appointmentId: event.appointmentId,
-        availableAt: event.at,
+        scheduledSendAt: event.at,
         updatedAt: event.at,
       });
     }
+  },
+};
+
+export const reminderBookingEvents: BookingEvents = {
+  async created(tx, event) {
+    await enqueueRemindersForBooking(tx, {
+      appointmentId: event.appointmentId,
+      startsAt: new Date(event.receipt.startsAt),
+      at: event.at,
+      whatsappConsent: event.whatsappConsent,
+    });
+  },
+};
+
+export const reminderLifecycleEvents: BookingCancellationEvents = {
+  async cancelled(tx, event) {
+    await suppressPendingReminders(tx, event.appointmentId, event.at);
+  },
+  async statusUpdated(tx, event) {
+    await suppressPendingReminders(tx, event.appointmentId, event.at);
+  },
+  async rescheduled(tx, event) {
+    await rescheduleRemindersForAppointment(tx, {
+      appointmentId: event.appointmentId,
+      startsAt: event.startsAt,
+      at: event.at,
+    });
   },
 };
 
@@ -65,7 +93,7 @@ export const whatsappCancellationEvents: BookingCancellationEvents = {
       channel: "whatsapp",
       appointmentId: event.appointmentId,
       event: "appointment_cancelled",
-      availableAt: event.at,
+      scheduledSendAt: event.at,
       updatedAt: event.at,
       sameDaySlots,
     });
@@ -79,7 +107,7 @@ export const emailBookingEvents: BookingEvents = {
       channel: "email",
       appointmentId: event.appointmentId,
       event: "booking_created",
-      availableAt: event.at,
+      scheduledSendAt: event.at,
       updatedAt: event.at,
     });
   },
@@ -99,7 +127,7 @@ export const emailCancellationEvents: BookingCancellationEvents = {
       channel: "email",
       appointmentId: event.appointmentId,
       event: "appointment_cancelled",
-      availableAt: event.at,
+      scheduledSendAt: event.at,
       updatedAt: event.at,
       sameDaySlots,
     });
@@ -114,7 +142,7 @@ export const emailCancellationEvents: BookingCancellationEvents = {
       attempts: 0,
       previousStartsAt: event.previousStartsAt,
       previousTimezone: event.previousTimezone,
-      availableAt: event.at,
+      scheduledSendAt: event.at,
       updatedAt: event.at,
     }).onConflictDoUpdate({
       target: [notifications.appointmentId, notifications.event, notifications.channel],
@@ -127,7 +155,7 @@ export const emailCancellationEvents: BookingCancellationEvents = {
         errorCode: null,
         previousStartsAt: event.previousStartsAt,
         previousTimezone: event.previousTimezone,
-        availableAt: event.at,
+        scheduledSendAt: event.at,
         updatedAt: event.at,
       },
     });

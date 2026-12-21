@@ -13,7 +13,7 @@ export const whatsappConsents = pgTable("whatsapp_consents", {
 
 export type NotificationStatus = "pending" | "sending" | "accepted" | "failed" | "uncertain" | "suppressed";
 export type NotificationChannel = "email" | "whatsapp";
-export type NotificationEvent = "booking_created" | "appointment_cancelled" | "appointment_rescheduled";
+export type NotificationEvent = "booking_created" | "appointment_cancelled" | "appointment_rescheduled" | "reminder_24h" | "reminder_2h";
 export const notifications = pgTable("notifications", {
   id: uuid("id").primaryKey().defaultRandom(),
   channel: text("channel").$type<NotificationChannel>().notNull(),
@@ -23,7 +23,7 @@ export const notifications = pgTable("notifications", {
   attempts: integer("attempts").notNull().default(0),
   startedAt: timestamp("started_at", { withTimezone: true }),
   sentAt: timestamp("sent_at", { withTimezone: true }),
-  availableAt: timestamp("available_at", { withTimezone: true }).notNull().defaultNow(),
+  scheduledSendAt: timestamp("scheduled_send_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   sameDaySlots: text("same_day_slots").array(),
   previousStartsAt: timestamp("previous_starts_at", { withTimezone: true }),
@@ -32,7 +32,7 @@ export const notifications = pgTable("notifications", {
   errorCode: text("error_code"),
 }, (t) => [unique("notification_appointment_event_channel").on(t.appointmentId, t.event, t.channel),
   check("notification_channel", sql`${t.channel} in ('email', 'whatsapp')`),
-  check("notification_event", sql`${t.event} in ('booking_created', 'appointment_cancelled', 'appointment_rescheduled')`),
+  check("notification_event", sql`${t.event} in ('booking_created', 'appointment_cancelled', 'appointment_rescheduled', 'reminder_24h', 'reminder_2h')`),
   check("notification_status", sql`${t.status} in ('pending', 'sending', 'accepted', 'failed', 'uncertain', 'suppressed')`),
   check("notification_attempt_count", sql`${t.attempts} between 0 and 1000`)]);
 

@@ -23,7 +23,8 @@
     "db:migrate": "tsx scripts/migrate.ts",
     "db:migrate:preview": "tsx scripts/migrate.ts --preview",
     "db:bootstrap-admin": "node --conditions=react-server --import tsx scripts/bootstrap-admin.ts",
-    "db:local": "tsx scripts/local-postgres.ts"
+    "db:local": "tsx scripts/local-postgres.ts",
+    "notifications:dispatch": "node --conditions=react-server --import tsx scripts/dispatch-notifications.ts"
   },
   "dependencies": {
     "@js-temporal/polyfill": "0.5.1",

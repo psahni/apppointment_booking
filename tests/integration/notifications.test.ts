@@ -7,12 +7,20 @@ import { createPatientBookingAccess } from "@/modules/booking/access";
 import { createDoctorAppointmentsService } from "@/modules/booking/doctor-appointments";
 import { createPatientBookingHandler } from "@/modules/booking/hosted-http";
 import { createPatientAppointmentsService } from "@/modules/booking/patient-appointments";
+import { createPatientCancellationService } from "@/modules/booking/patient-cancellation";
 import { createBookingService } from "@/modules/booking/service";
 import { createWhatsAppConsentHandler } from "@/modules/notifications/consent";
 import { createEmailDelivery, createWhatsAppDelivery } from "@/modules/notifications/delivery";
-import { createPostBookingWhatsApp } from "@/modules/notifications/dispatch";
+import { createPostBookingWhatsApp, runDueNotifications } from "@/modules/notifications/dispatch";
 import type { EmailSender } from "@/modules/notifications/email-provider";
-import { emailBookingEvents, emailCancellationEvents, whatsappBookingEvents } from "@/modules/notifications/events";
+import {
+  emailBookingEvents,
+  emailCancellationEvents,
+  reminderBookingEvents,
+  reminderLifecycleEvents,
+  whatsappBookingEvents,
+  whatsappCancellationEvents,
+} from "@/modules/notifications/events";
 import type { SendResult } from "@/modules/notifications/meta";
 import { adminEmail, baseURL, clinicInput, date, doctorInput, input, setupBookingIntegration } from "./booking-fixtures";
 
@@ -533,5 +541,352 @@ describe("Resend appointment email outbox", () => {
       if (previous === undefined) delete process.env.EMAIL_DELIVERY_ON;
       else process.env.EMAIL_DELIVERY_ON = previous;
     }
+  });
+});
+
+describe("Automated 24h & 2h appointment reminders (#82)", () => {
+  const reminderEnvKeys = [
+    "CRON_SECRET",
+    "EMAIL_DELIVERY_ON",
+    "WHATSAPP_ENABLED",
+    "WHATSAPP_REMINDER_TEMPLATE_NAME",
+    "WHATSAPP_TEMPLATE_LANGUAGE",
+  ] as const;
+
+  async function withReminderEnv(overrides: Partial<Record<(typeof reminderEnvKeys)[number], string>>, run: () => Promise<void>) {
+    const previous = Object.fromEntries(reminderEnvKeys.map((k) => [k, process.env[k]]));
+    for (const key of reminderEnvKeys) {
+      if (overrides[key] === undefined) delete process.env[key];
+      else process.env[key] = overrides[key];
+    }
+    try {
+      await run();
+    } finally {
+      for (const key of reminderEnvKeys) {
+        if (previous[key] === undefined) delete process.env[key];
+        else process.env[key] = previous[key];
+      }
+    }
+  }
+
+  const combinedBookingEvents = {
+    async created(tx: Parameters<NonNullable<typeof whatsappBookingEvents.created>>[0], event: Parameters<NonNullable<typeof whatsappBookingEvents.created>>[1]) {
+      await whatsappBookingEvents.created?.(tx, event);
+      await emailBookingEvents.created?.(tx, event);
+      await reminderBookingEvents.created?.(tx, event);
+    },
+  };
+
+  const combinedLifecycleEvents = {
+    async cancelled(tx: Parameters<NonNullable<typeof reminderLifecycleEvents.cancelled>>[0], event: Parameters<NonNullable<typeof reminderLifecycleEvents.cancelled>>[1]) {
+      await whatsappCancellationEvents.cancelled?.(tx, event);
+      await emailCancellationEvents.cancelled?.(tx, event);
+      await reminderLifecycleEvents.cancelled?.(tx, event);
+    },
+    async rescheduled(tx: Parameters<NonNullable<typeof reminderLifecycleEvents.rescheduled>>[0], event: Parameters<NonNullable<typeof reminderLifecycleEvents.rescheduled>>[1]) {
+      await emailCancellationEvents.rescheduled?.(tx, event);
+      await reminderLifecycleEvents.rescheduled?.(tx, event);
+    },
+    async statusUpdated(tx: Parameters<NonNullable<typeof reminderLifecycleEvents.statusUpdated>>[0], event: Parameters<NonNullable<typeof reminderLifecycleEvents.statusUpdated>>[1]) {
+      await reminderLifecycleEvents.statusUpdated?.(tx, event);
+    },
+  };
+
+  const makeBookingService = (clock = ctx.clock) => createBookingService(
+    ctx.database.db,
+    { ...ctx.identity.access, requirePatientAccess: createPatientBookingAccess(ctx.identity.patient) },
+    ctx.protection,
+    clock,
+    combinedBookingEvents,
+  );
+
+  const makeDoctorService = (clock = ctx.clock) => createDoctorAppointmentsService(
+    ctx.database.db,
+    ctx.identity.access,
+    () => ctx.protection,
+    clock,
+    combinedLifecycleEvents,
+  );
+
+  const makePatientCancelService = (clock = ctx.clock) => createPatientCancellationService(
+    ctx.database.db,
+    ctx.identity.patientAccess,
+    clock,
+    {
+      async cancelled(tx, event) {
+        await whatsappCancellationEvents.cancelled?.(tx, event);
+        await reminderLifecycleEvents.cancelled?.(tx, event);
+      },
+    },
+  );
+
+  it("atomically enqueues 24h & 2h reminders for consented web bookings, skips WhatsApp for clinic bookings, and skips short-lead reminders", async () => {
+    await withReminderEnv({
+      CRON_SECRET: "synthetic-cron-secret",
+      EMAIL_DELIVERY_ON: "true",
+      WHATSAPP_ENABLED: "true",
+      WHATSAPP_REMINDER_TEMPLATE_NAME: "appointment_reminder",
+      WHATSAPP_TEMPLATE_LANGUAGE: "en",
+    }, async () => {
+      // ctx.clock is before 2026-11-10 (>48h out -> both 24h & 2h eligible).
+      const booking = makeBookingService();
+      const webVisit = await booking.bookPatient(ctx.credentials.patient, { ...input(`${date}T09:00:00Z`), phone: "+91 98765 00111", whatsappConsent: true });
+      const webRows = await ctx.database.db.select().from(notifications).where(eq(notifications.appointmentId, webVisit.id));
+      const webReminders = webRows.filter((r) => r.event === "reminder_24h" || r.event === "reminder_2h");
+      expect(webReminders).toHaveLength(4);
+      for (const channel of ["email", "whatsapp"] as const) {
+        expect(webReminders.find((r) => r.channel === channel && r.event === "reminder_24h")?.scheduledSendAt.toISOString())
+          .toBe("2026-11-09T09:00:00.000Z");
+        expect(webReminders.find((r) => r.channel === channel && r.event === "reminder_2h")?.scheduledSendAt.toISOString())
+          .toBe("2026-11-10T07:00:00.000Z");
+      }
+
+      // Clinic receptionist booking queues email reminders only, never WhatsApp.
+      const clinicVisit = await booking.bookForClinic(ctx.credentials.admin, clinicInput(`${date}T09:20:00Z`));
+      const clinicReminders = (await ctx.database.db.select().from(notifications).where(eq(notifications.appointmentId, clinicVisit.id)))
+        .filter((r) => r.event === "reminder_24h" || r.event === "reminder_2h");
+      expect(clinicReminders.map((r) => `${r.channel}:${r.event}`).sort()).toEqual([
+        "email:reminder_24h",
+        "email:reminder_2h",
+      ]);
+
+      // Short-lead booking: booked 10 hours before start -> skips 24h reminder, queues only 2h reminder.
+      const tenHoursBefore = () => new Date(`${date}T00:00:00.000Z`);
+      const shortLeadBooking = makeBookingService(tenHoursBefore);
+      const shortVisit = await shortLeadBooking.bookPatient(ctx.credentials.other, { ...input(`${date}T10:00:00Z`), phone: "+91 98765 00222", whatsappConsent: true });
+      const shortReminders = (await ctx.database.db.select().from(notifications).where(eq(notifications.appointmentId, shortVisit.id)))
+        .filter((r) => r.event === "reminder_24h" || r.event === "reminder_2h");
+      expect(shortReminders.map((r) => `${r.channel}:${r.event}`).sort()).toEqual([
+        "email:reminder_2h",
+        "whatsapp:reminder_2h",
+      ]);
+
+      // Last-minute booking: booked 1h30m before start -> skips both 24h and 2h reminders.
+      const ninetyMinBefore = () => new Date(`${date}T09:10:00.000Z`);
+      const lastMinVisit = await makeBookingService(ninetyMinBefore).bookForClinic(ctx.credentials.admin, clinicInput(`${date}T10:40:00Z`));
+      const lastMinReminders = (await ctx.database.db.select().from(notifications).where(eq(notifications.appointmentId, lastMinVisit.id)))
+        .filter((r) => r.event === "reminder_24h" || r.event === "reminder_2h");
+      expect(lastMinReminders).toHaveLength(0);
+    });
+  });
+
+  it("suppresses pending reminders on patient cancel, staff cancel, completed, no_show, and WhatsApp consent withdrawal", async () => {
+    await withReminderEnv({
+      CRON_SECRET: "synthetic-cron-secret",
+      EMAIL_DELIVERY_ON: "true",
+      WHATSAPP_ENABLED: "true",
+      WHATSAPP_REMINDER_TEMPLATE_NAME: "appointment_reminder",
+      WHATSAPP_TEMPLATE_LANGUAGE: "en",
+    }, async () => {
+      const booking = makeBookingService();
+      const doctor = makeDoctorService();
+      const patientCancel = makePatientCancelService();
+
+      // 1. Patient self-cancellation suppresses all pending reminders.
+      const v1 = await booking.bookPatient(ctx.credentials.patient, { ...input(`${date}T09:00:00Z`), phone: "+91 98765 00111", whatsappConsent: true });
+      await patientCancel.cancel(ctx.credentials.patient, { appointmentId: v1.id });
+      const v1Reminders = (await ctx.database.db.select().from(notifications).where(eq(notifications.appointmentId, v1.id)))
+        .filter((r) => r.event === "reminder_24h" || r.event === "reminder_2h");
+      expect(v1Reminders).toHaveLength(4);
+      expect(v1Reminders.every((r) => r.status === "suppressed")).toBe(true);
+
+      // 2. Staff cancellation suppresses all pending reminders.
+      const v2 = await booking.bookForClinic(ctx.credentials.admin, clinicInput(`${date}T09:20:00Z`));
+      await doctor.cancel(ctx.credentials.admin, doctorInput(v2.id));
+      const v2Reminders = (await ctx.database.db.select().from(notifications).where(eq(notifications.appointmentId, v2.id)))
+        .filter((r) => r.event === "reminder_24h" || r.event === "reminder_2h");
+      expect(v2Reminders.every((r) => r.status === "suppressed")).toBe(true);
+
+      // 3. Marking completed suppresses pending reminders.
+      const v3 = await booking.bookForClinic(ctx.credentials.admin, clinicInput(`${date}T09:40:00Z`));
+      await doctor.updateStatus(ctx.credentials.staff, { appointmentId: v3.id, status: "completed" });
+      const v3Reminders = (await ctx.database.db.select().from(notifications).where(eq(notifications.appointmentId, v3.id)))
+        .filter((r) => r.event === "reminder_24h" || r.event === "reminder_2h");
+      expect(v3Reminders.every((r) => r.status === "suppressed")).toBe(true);
+
+      // 4. Marking no_show suppresses pending reminders.
+      const v4 = await booking.bookForClinic(ctx.credentials.admin, clinicInput(`${date}T10:00:00Z`));
+      await doctor.updateStatus(ctx.credentials.staff, { appointmentId: v4.id, status: "no_show" });
+      const v4Reminders = (await ctx.database.db.select().from(notifications).where(eq(notifications.appointmentId, v4.id)))
+        .filter((r) => r.event === "reminder_24h" || r.event === "reminder_2h");
+      expect(v4Reminders.every((r) => r.status === "suppressed")).toBe(true);
+
+      // 5. Withdrawing WhatsApp consent suppresses ALL pending WhatsApp notifications (confirmation + 24h + 2h) while keeping email reminders pending.
+      const v5 = await booking.bookPatient(ctx.credentials.other, { ...input(`${date}T10:20:00Z`), phone: "+91 98765 00222", whatsappConsent: true });
+      const withdraw = createWhatsAppConsentHandler(ctx.database.db, ctx.identity.patientAccess, () => baseURL);
+      const res = await withdraw(ctx.httpRequest("whatsapp-consent", "other", { appointmentId: v5.id }));
+      expect(res.status).toBe(200);
+      const v5Rows = await ctx.database.db.select().from(notifications).where(eq(notifications.appointmentId, v5.id));
+      const v5Wa = v5Rows.filter((r) => r.channel === "whatsapp");
+      const v5EmailReminders = v5Rows.filter((r) => r.channel === "email" && (r.event === "reminder_24h" || r.event === "reminder_2h"));
+      expect(v5Wa).toHaveLength(3);
+      expect(v5Wa.every((r) => r.status === "suppressed" && r.errorCode === "CONSENT_WITHDRAWN")).toBe(true);
+      expect(v5EmailReminders).toHaveLength(2);
+      expect(v5EmailReminders.every((r) => r.status === "pending")).toBe(true);
+    });
+  });
+
+  it("reschedules reminders atomically without duplicates and suppresses them when moved to short lead time", async () => {
+    await withReminderEnv({
+      CRON_SECRET: "synthetic-cron-secret",
+      EMAIL_DELIVERY_ON: "true",
+      WHATSAPP_ENABLED: "true",
+      WHATSAPP_REMINDER_TEMPLATE_NAME: "appointment_reminder",
+      WHATSAPP_TEMPLATE_LANGUAGE: "en",
+    }, async () => {
+      const booking = makeBookingService();
+      const visit = await booking.bookPatient(ctx.credentials.patient, { ...input(`${date}T09:00:00Z`), phone: "+91 98765 00111", whatsappConsent: true });
+
+      // Simulate reminder_24h already accepted for the original slot before doctor reschedules.
+      await ctx.database.db.update(notifications)
+        .set({ status: "accepted", attempts: 1, providerReference: "old_ref" })
+        .where(and(eq(notifications.appointmentId, visit.id), eq(notifications.event, "reminder_24h")));
+
+      // Reschedule 2 hours later on the same date -> resets accepted reminder_24h back to pending with new scheduledSendAt.
+      const doctor = makeDoctorService();
+      await doctor.reschedule(ctx.credentials.staff, { appointmentId: visit.id, startsAt: `${date}T11:00:00Z` });
+      const rescheduledRows = (await ctx.database.db.select().from(notifications).where(eq(notifications.appointmentId, visit.id)))
+        .filter((r) => r.event === "reminder_24h" || r.event === "reminder_2h");
+      expect(rescheduledRows).toHaveLength(4);
+      for (const row of rescheduledRows.filter((r) => r.event === "reminder_24h")) {
+        expect(row).toMatchObject({ status: "pending", attempts: 0, providerReference: null });
+        expect(row.scheduledSendAt.toISOString()).toBe("2026-11-09T11:00:00.000Z");
+      }
+      for (const row of rescheduledRows.filter((r) => r.event === "reminder_2h")) {
+        expect(row.scheduledSendAt.toISOString()).toBe("2026-11-10T09:00:00.000Z");
+      }
+
+      // Reschedule when only 1h20m remains before the new slot -> suppresses both pending reminders.
+      const lateDoctor = makeDoctorService(() => new Date(`${date}T09:00:00.000Z`));
+      await lateDoctor.reschedule(ctx.credentials.staff, { appointmentId: visit.id, startsAt: `${date}T10:20:00Z` });
+      const suppressedRows = (await ctx.database.db.select().from(notifications).where(eq(notifications.appointmentId, visit.id)))
+        .filter((r) => r.event === "reminder_24h" || r.event === "reminder_2h");
+      expect(suppressedRows.every((r) => r.status === "suppressed" && r.errorCode === "APPOINTMENT_RESCHEDULED_TOO_SOON")).toBe(true);
+    });
+  });
+
+  it("dispatches due reminders safely with SKIP LOCKED concurrency, enforces CRON_SECRET guard, suppresses late runs, and applies retry backoff", async () => {
+    await withReminderEnv({
+      CRON_SECRET: "synthetic-cron-secret",
+      EMAIL_DELIVERY_ON: "true",
+      WHATSAPP_ENABLED: "true",
+      WHATSAPP_REMINDER_TEMPLATE_NAME: "appointment_reminder",
+      WHATSAPP_TEMPLATE_LANGUAGE: "en",
+    }, async () => {
+      const booking = makeBookingService();
+      const visit = await booking.bookPatient(ctx.credentials.patient, { ...input(`${date}T09:00:00Z`), phone: "+91 98765 00111", whatsappConsent: true });
+
+      // Mark initial booking_created rows accepted so the sweep isolates reminder behavior.
+      await ctx.database.db.update(notifications)
+        .set({ status: "accepted", attempts: 1 })
+        .where(and(eq(notifications.appointmentId, visit.id), eq(notifications.event, "booking_created")));
+
+      const metaCalls: { url: string; body: Record<string, unknown> }[] = [];
+      const emailCalls: { url: string; body: Record<string, unknown>; idempotencyKey: string | null }[] = [];
+      const mockFetch: typeof fetch = vi.fn(async (url, init) => {
+        const target = String(url);
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        if (target.includes("api.resend.com")) {
+          const headers = new Headers(init?.headers);
+          emailCalls.push({ url: target, body, idempotencyKey: headers.get("Idempotency-Key") });
+          return Response.json({ id: `email.rem.${emailCalls.length}` });
+        }
+        metaCalls.push({ url: target, body });
+        return Response.json({ messages: [{ id: `wamid.rem.${metaCalls.length}` }] });
+      });
+
+      const sweepEnv: Record<string, string> = {
+        CRON_SECRET: "synthetic-cron-secret",
+        EMAIL_DELIVERY_ON: "true",
+        RESEND_API_KEY: "re_synthetic_test_key",
+        EMAIL_FROM: "Booking Test <no-reply@example.test>",
+        APP_URL: baseURL,
+        BOOKING_DATA_KEY: ctx.protectionKey,
+        WHATSAPP_ENABLED: "true",
+        WHATSAPP_ACCESS_TOKEN: "synthetic-live-token",
+        WHATSAPP_API_VERSION: "v25.0",
+        WHATSAPP_PHONE_NUMBER_ID: "987654321",
+        WHATSAPP_TEMPLATE_NAME: "appointment_confirmed",
+        WHATSAPP_TEMPLATE_LANGUAGE: "en",
+        WHATSAPP_TEMPLATE_MODE: "appointment",
+        WHATSAPP_REMINDER_TEMPLATE_NAME: "appointment_reminder",
+      };
+
+      // 1. Before 24h trigger (2026-11-08T09:00:00Z): nothing due.
+      const early = await runDueNotifications(() => ctx.database.db, sweepEnv, {
+        clock: () => new Date("2026-11-08T09:00:00.000Z"),
+        request: mockFetch,
+      });
+      expect(early).toEqual({ email: 0, whatsapp: 0 });
+      expect(metaCalls).toHaveLength(0);
+      expect(emailCalls).toHaveLength(0);
+
+      // 2. When CRON_SECRET is "0" (disabled) at 24h trigger time, reminders are NOT dispatched.
+      const disabledSweep = await runDueNotifications(() => ctx.database.db, { ...sweepEnv, CRON_SECRET: "0" }, {
+        clock: () => new Date("2026-11-09T09:05:00.000Z"),
+        request: mockFetch,
+      });
+      expect(disabledSweep).toEqual({ email: 0, whatsapp: 0 });
+      expect(metaCalls).toHaveLength(0);
+      expect(emailCalls).toHaveLength(0);
+
+      // 3. Concurrent sweeps at 24h trigger time (2026-11-09T09:05:00Z): SKIP LOCKED prevents double-send.
+      const [sweepA, sweepB] = await Promise.all([
+        runDueNotifications(() => ctx.database.db, sweepEnv, {
+          clock: () => new Date("2026-11-09T09:05:00.000Z"),
+          request: mockFetch,
+        }),
+        runDueNotifications(() => ctx.database.db, sweepEnv, {
+          clock: () => new Date("2026-11-09T09:05:00.000Z"),
+          request: mockFetch,
+        }),
+      ]);
+      expect(sweepA.email + sweepB.email).toBe(1);
+      expect(sweepA.whatsapp + sweepB.whatsapp).toBe(1);
+      expect(emailCalls).toHaveLength(1);
+      expect(emailCalls[0].body).toMatchObject({
+        subject: expect.stringContaining("in 24 hours"),
+        text: expect.stringContaining("in 24 hours"),
+      });
+      expect(emailCalls[0].idempotencyKey).toBe(`appointment-reminder_24h-${visit.id}-${date}T09:00:00.000Z`);
+      expect(metaCalls).toHaveLength(1);
+      expect(metaCalls[0].body).toMatchObject({
+        to: "919876500111",
+        template: {
+          name: "appointment_reminder",
+          language: { code: "en" },
+        },
+      });
+      const accepted24h = await ctx.database.db.select().from(notifications)
+        .where(and(eq(notifications.appointmentId, visit.id), eq(notifications.event, "reminder_24h")));
+      expect(accepted24h).toHaveLength(2);
+      expect(accepted24h.every((r) => r.status === "accepted" && r.errorCode === null)).toBe(true);
+
+      // 4. Retryable failure on 2h WhatsApp reminder schedules exponential backoff without touching appointment status.
+      const report = vi.fn();
+      const rateLimitFetch: typeof fetch = vi.fn(async () => Response.json({ error: { code: 130429, message: "+919876500111 rate limit" } }, { status: 429 }));
+      const twoHoursAt = new Date(`${date}T07:00:00.000Z`);
+      await runDueNotifications(() => ctx.database.db, sweepEnv, {
+        clock: () => twoHoursAt,
+        request: rateLimitFetch,
+        report,
+      });
+      const [wa2h] = await ctx.database.db.select().from(notifications)
+        .where(and(eq(notifications.appointmentId, visit.id), eq(notifications.channel, "whatsapp"), eq(notifications.event, "reminder_2h")));
+      expect(wa2h).toMatchObject({ status: "pending", attempts: 1, errorCode: "META_130429" });
+      expect(wa2h.scheduledSendAt.getTime()).toBe(twoHoursAt.getTime() + 60_000);
+      expect(JSON.stringify(report.mock.calls)).not.toContain("9876500111");
+      expect((await ctx.database.db.select().from(appointments).where(eq(appointments.id, visit.id)))[0].status).toBe("confirmed");
+
+      // 5. If the appointment has already started before the next sweep, pending reminder is suppressed instead of sent late.
+      const lateSweep = await runDueNotifications(() => ctx.database.db, sweepEnv, {
+        clock: () => new Date(`${date}T09:05:00.000Z`),
+        request: mockFetch,
+      });
+      expect(lateSweep.whatsapp).toBe(1);
+      expect(metaCalls).toHaveLength(1);
+      const [suppressed2h] = await ctx.database.db.select().from(notifications).where(eq(notifications.id, wa2h.id));
+      expect(suppressed2h).toMatchObject({ status: "suppressed", errorCode: "INACTIVE_CONSENT_OR_VISIT" });
+    });
   });
 });

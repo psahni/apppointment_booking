@@ -4,6 +4,8 @@ import { getIdentity } from "@/modules/identity/server";
 import {
   emailBookingEvents,
   emailCancellationEvents,
+  reminderBookingEvents,
+  reminderLifecycleEvents,
   whatsappBookingEvents,
   whatsappCancellationEvents,
 } from "@/modules/notifications/events";
@@ -27,6 +29,7 @@ export function getBookingService() {
       async created(tx, event) {
         await whatsappBookingEvents.created?.(tx, event);
         await emailBookingEvents.created?.(tx, event);
+        await reminderBookingEvents.created?.(tx, event);
       },
     },
   );
@@ -50,9 +53,14 @@ export function getDoctorAppointmentsService() {
       async cancelled(tx, event) {
         await whatsappCancellationEvents.cancelled?.(tx, event);
         await emailCancellationEvents.cancelled?.(tx, event);
+        await reminderLifecycleEvents.cancelled?.(tx, event);
       },
       async rescheduled(tx, event) {
         await emailCancellationEvents.rescheduled?.(tx, event);
+        await reminderLifecycleEvents.rescheduled?.(tx, event);
+      },
+      async statusUpdated(tx, event) {
+        await reminderLifecycleEvents.statusUpdated?.(tx, event);
       },
     },
   );
@@ -63,5 +71,10 @@ export function getPatientAppointmentsService() {
 }
 
 export function getPatientCancellationService() {
-  return createPatientCancellationService(getDatabase().db, getIdentity().patientAccess, undefined, whatsappCancellationEvents);
+  return createPatientCancellationService(getDatabase().db, getIdentity().patientAccess, undefined, {
+    async cancelled(tx, event) {
+      await whatsappCancellationEvents.cancelled?.(tx, event);
+      await reminderLifecycleEvents.cancelled?.(tx, event);
+    },
+  });
 }

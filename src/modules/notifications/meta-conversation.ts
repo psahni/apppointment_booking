@@ -76,7 +76,7 @@ export function createMetaCancellationSender(config: ConversationMetaConfig, req
   const client = conversationMetaClient(config);
   return {
     async send(visit, destination): Promise<SendResult> {
-      if (!destination || destination.event !== "appointment_cancelled") return { status: "failed", errorCode: "UNSUPPORTED_NOTIFICATION_EVENT" };
+      if (!destination || !destination.to || destination.event !== "appointment_cancelled") return { status: "failed", errorCode: "UNSUPPORTED_NOTIFICATION_EVENT" };
       const when = new Intl.DateTimeFormat("en-GB", { timeZone: visit.timezone, dateStyle: "medium", timeStyle: "short" }).format(visit.startsAt);
       return sendMetaTemplateMessage(
         client,
