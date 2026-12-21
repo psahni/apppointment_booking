@@ -56,6 +56,11 @@ describe("Reminder scheduling & configuration (#82)", () => {
       WHATSAPP_REMINDER_TEMPLATE_NAME: "appointment_reminder",
       WHATSAPP_TEMPLATE_LANGUAGE: "en_GB",
     })).toEqual({ name: "appointment_reminder", language: "en_GB" });
+    expect(readWhatsAppReminderTemplate({
+      WHATSAPP_REMINDER_TEMPLATE_NAME: "appointment_reminder",
+      WHATSAPP_TEMPLATE_LANGUAGE: "en_US",
+      WHATSAPP_REMINDER_TEMPLATE_LANGUAGE: "en",
+    })).toEqual({ name: "appointment_reminder", language: "en" });
 
     expect(() => readWhatsAppReminderTemplate({ WHATSAPP_REMINDER_TEMPLATE_NAME: "bad secret value!" }))
       .toThrow("Invalid WhatsApp reminder template configuration. See .env.example.");
@@ -145,6 +150,29 @@ describe("Meta WhatsApp reminder sender (#82)", () => {
     expect(await liveSender.send(visit, { to: "+919876500111", event: "booking_created" }))
       .toEqual({ status: "failed", errorCode: "UNSUPPORTED_NOTIFICATION_EVENT", retryable: false });
     expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back from regional language (en_US) to base language (en) on META_132001 and sanitizes whitespace in template params", async () => {
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ error: { code: 132001, message: "Template name does not exist in the translation" } }, { status: 404 }))
+      .mockResolvedValueOnce(Response.json({ messages: [{ id: "wamid.fallback.ok" }] }));
+    const sender = createMetaReminderWhatsApp(
+      readWhatsAppConfig(dynamicEnv)!,
+      { name: "appointment_reminder", language: "en_US" },
+      request,
+    );
+    const result = await sender.send(visit, {
+      to: "+919876500111",
+      event: "reminder_24h",
+      clinic: { clinicName: "Maple\nClinic", doctorName: "Dr.\t  Patel" },
+    });
+    expect(result).toEqual({ status: "accepted", apiMessageId: "wamid.fallback.ok" });
+    expect(request).toHaveBeenCalledTimes(2);
+    const firstBody = JSON.parse(String(request.mock.calls[0][1]?.body));
+    const secondBody = JSON.parse(String(request.mock.calls[1][1]?.body));
+    expect(firstBody.template.language.code).toBe("en_US");
+    expect(secondBody.template.language.code).toBe("en");
+    expect(secondBody.template.components[0].parameters[3].text).toBe("Maple Clinic (Dr. Patel)");
   });
 });
 

@@ -145,6 +145,11 @@ export function createMetaWhatsApp(config: MetaConfig, request: typeof fetch = f
   };
 }
 
+function sanitizeTemplateParameter(value: string, fallback = "-"): string {
+  const cleaned = value.replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim();
+  return cleaned || fallback;
+}
+
 export function createMetaReminderWhatsApp(
   config: MetaConfig,
   templateConfig: { name: string; language: string },
@@ -165,6 +170,7 @@ export function createMetaReminderWhatsApp(
       if (!recipient || !isE164Phone(recipient)) {
         return { status: "failed", errorCode: "INVALID_WHATSAPP_RECIPIENT", retryable: false };
       }
+      const leadLabel = sanitizeTemplateParameter(reminderLeadLabel(destination.event));
       const visitTime = new Intl.DateTimeFormat("en-GB", {
         timeZone: visit.timezone,
         dateStyle: "medium",
@@ -173,29 +179,32 @@ export function createMetaReminderWhatsApp(
       const clinicLabel = destination.clinic
         ? `${destination.clinic.clinicName} (${destination.clinic.doctorName})`
         : "Your clinic";
-      return sendMetaTemplateMessage(
-        client,
-        {
-          messaging_product: "whatsapp",
-          to: recipient.slice(1),
-          type: "template",
-          template: {
-            name: templateConfig.name,
-            language: { code: templateConfig.language },
-            components: [{
-              type: "body",
-              parameters: [
-                { type: "text", text: reminderLeadLabel(destination.event) },
-                { type: "text", text: visitTime },
-                { type: "text", text: visit.timezone },
-                { type: "text", text: clinicLabel },
-              ],
-            }],
-          },
+      const buildPayload = (languageCode: string) => ({
+        messaging_product: "whatsapp",
+        to: recipient.slice(1),
+        type: "template",
+        template: {
+          name: templateConfig.name,
+          language: { code: languageCode },
+          components: [{
+            type: "body",
+            parameters: [
+              { type: "text", text: leadLabel },
+              { type: "text", text: sanitizeTemplateParameter(visitTime) },
+              { type: "text", text: sanitizeTemplateParameter(visit.timezone) },
+              { type: "text", text: sanitizeTemplateParameter(clinicLabel, "Your clinic") },
+            ],
+          }],
         },
-        request,
-        timeoutMs,
-      );
+      });
+
+      const primary = await sendMetaTemplateMessage(client, buildPayload(templateConfig.language), request, timeoutMs);
+      // META_132001 means the translation was rejected pre-send (e.g. hello_world uses en_US while custom templates use en).
+      if (primary.status === "failed" && primary.errorCode === "META_132001" && templateConfig.language.includes("_")) {
+        const baseLanguage = templateConfig.language.split("_")[0];
+        return sendMetaTemplateMessage(client, buildPayload(baseLanguage), request, timeoutMs);
+      }
+      return primary;
     },
   };
 }

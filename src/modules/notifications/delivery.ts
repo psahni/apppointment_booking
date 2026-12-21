@@ -98,7 +98,7 @@ async function dispatchNotification<TPayload>(
       sentAt: result.status === "accepted" ? finished : null,
       errorCode: result.errorCode ?? null,
       updatedAt: finished,
-      scheduledSendAt: new Date(finished.getTime() + 60_000 * (2 ** (claimed.attempt - 1))),
+      ...(retry ? { scheduledSendAt: new Date(finished.getTime() + 60_000 * (2 ** (claimed.attempt - 1))) } : {}),
     }).where(and(
       eq(notifications.id, claimed.job.id),
       inArray(notifications.status, ["sending", "uncertain"]),
