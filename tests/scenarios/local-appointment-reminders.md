@@ -21,7 +21,7 @@ Verifies **#82 (Automated 24h & 2h Appointment Reminders)** end-to-end in a real
 ```sh
 node scripts/scenarios/local-appointment-reminders.mjs
 ```
-Optional flags: `--phone=+91...`, `--date=YYYY-MM-DD`, `--template=appointment_reminder`, `--template-language=en_US`.
+Optional flags: `--phone=+91...`, `--date=YYYY-MM-DD`, `--template-language=en_US`.
 
 ## Pass Criteria
 - `/api/cron/notifications` enforces `CRON_SECRET` (`401` unauthorized) and never sends future reminders early.
