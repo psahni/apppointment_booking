@@ -549,7 +549,6 @@ describe("Automated 24h & 2h appointment reminders (#82)", () => {
     "CRON_SECRET",
     "EMAIL_DELIVERY_ON",
     "WHATSAPP_ENABLED",
-    "WHATSAPP_REMINDER_TEMPLATE_NAME",
     "WHATSAPP_TEMPLATE_LANGUAGE",
   ] as const;
 
@@ -625,7 +624,6 @@ describe("Automated 24h & 2h appointment reminders (#82)", () => {
       CRON_SECRET: "synthetic-cron-secret",
       EMAIL_DELIVERY_ON: "true",
       WHATSAPP_ENABLED: "true",
-      WHATSAPP_REMINDER_TEMPLATE_NAME: "appointment_reminder",
       WHATSAPP_TEMPLATE_LANGUAGE: "en",
     }, async () => {
       // ctx.clock is before 2026-11-10 (>48h out -> both 24h & 2h eligible).
@@ -675,7 +673,6 @@ describe("Automated 24h & 2h appointment reminders (#82)", () => {
       CRON_SECRET: "synthetic-cron-secret",
       EMAIL_DELIVERY_ON: "true",
       WHATSAPP_ENABLED: "true",
-      WHATSAPP_REMINDER_TEMPLATE_NAME: "appointment_reminder",
       WHATSAPP_TEMPLATE_LANGUAGE: "en",
     }, async () => {
       const booking = makeBookingService();
@@ -731,7 +728,6 @@ describe("Automated 24h & 2h appointment reminders (#82)", () => {
       CRON_SECRET: "synthetic-cron-secret",
       EMAIL_DELIVERY_ON: "true",
       WHATSAPP_ENABLED: "true",
-      WHATSAPP_REMINDER_TEMPLATE_NAME: "appointment_reminder",
       WHATSAPP_TEMPLATE_LANGUAGE: "en",
     }, async () => {
       const booking = makeBookingService();
@@ -770,7 +766,6 @@ describe("Automated 24h & 2h appointment reminders (#82)", () => {
       CRON_SECRET: "synthetic-cron-secret",
       EMAIL_DELIVERY_ON: "true",
       WHATSAPP_ENABLED: "true",
-      WHATSAPP_REMINDER_TEMPLATE_NAME: "appointment_reminder",
       WHATSAPP_TEMPLATE_LANGUAGE: "en",
     }, async () => {
       const booking = makeBookingService();
@@ -809,7 +804,6 @@ describe("Automated 24h & 2h appointment reminders (#82)", () => {
         WHATSAPP_TEMPLATE_NAME: "appointment_confirmed",
         WHATSAPP_TEMPLATE_LANGUAGE: "en",
         WHATSAPP_TEMPLATE_MODE: "appointment",
-        WHATSAPP_REMINDER_TEMPLATE_NAME: "appointment_reminder",
       };
 
       // 1. Before 24h trigger (2026-11-08T09:00:00Z): nothing due.

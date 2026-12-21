@@ -58,3 +58,27 @@ export async function sendMetaTemplateMessage(
     return { status: "uncertain", errorCode: "NETWORK_OR_TIMEOUT" };
   }
 }
+
+function fallbackTemplateLanguage(code: string): string | null {
+  if (code.includes("_")) return code.split("_")[0];
+  if (code === "en") return "en_US";
+  return null;
+}
+
+export async function sendMetaTemplateWithLanguageFallback(
+  config: MetaRequestConfig,
+  buildPayload: (languageCode: string) => object,
+  languageCode: string,
+  request: typeof fetch = fetch,
+  timeoutMs = 8_000,
+): Promise<SendResult> {
+  const primary = await sendMetaTemplateMessage(config, buildPayload(languageCode), request, timeoutMs);
+  // META_132001 rejects missing template translations before delivery (e.g. hello_world uses en_US while custom templates use en).
+  if (primary.status === "failed" && primary.errorCode === "META_132001") {
+    const fallback = fallbackTemplateLanguage(languageCode);
+    if (fallback && fallback !== languageCode) {
+      return sendMetaTemplateMessage(config, buildPayload(fallback), request, timeoutMs);
+    }
+  }
+  return primary;
+}

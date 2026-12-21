@@ -22,9 +22,7 @@ if (envFile.WHATSAPP_ENABLED !== "true" || !envFile.WHATSAPP_PHONE_NUMBER_ID || 
   throw new Error("Set WHATSAPP_ENABLED=true, WHATSAPP_PHONE_NUMBER_ID, and WHATSAPP_ACCESS_TOKEN in .env.local before running this scenario.");
 }
 
-const reminderTemplateName = (args.template || envFile.WHATSAPP_REMINDER_TEMPLATE_NAME || "appointment_reminder").trim();
 const templateLanguage = (args["template-language"] || envFile.WHATSAPP_TEMPLATE_LANGUAGE || "en_US").trim();
-const reminderLanguage = (args["reminder-language"] || envFile.WHATSAPP_REMINDER_TEMPLATE_LANGUAGE || "").trim();
 const cronSecret = `scenario-cron-${randomBytes(16).toString("hex")}`;
 // Pick dates at least 3 days out so both 24h and 2h reminders are well beyond the 15-minute grace window.
 const dates = args.date ? [args.date] : futureDates(3, 14);
@@ -71,8 +69,6 @@ async function startIsolatedReminderServer() {
     WHATSAPP_ENABLED: "true",
     WHATSAPP_TEST_RECIPIENT: "",
     WHATSAPP_TEMPLATE_LANGUAGE: templateLanguage,
-    WHATSAPP_REMINDER_TEMPLATE_NAME: reminderTemplateName,
-    ...(reminderLanguage ? { WHATSAPP_REMINDER_TEMPLATE_LANGUAGE: reminderLanguage } : {}),
     CRON_SECRET: cronSecret,
     NEXT_TELEMETRY_DISABLED: "1",
   };
@@ -218,7 +214,7 @@ const browser = await chromium.launch({ headless: true });
 try {
   tempServer = await startIsolatedReminderServer();
   const { baseUrl, logPath } = tempServer;
-  console.log(`Isolated reminder server ready at ${baseUrl} (template=${reminderTemplateName}, language=${templateLanguage}).`);
+  console.log(`Isolated reminder server ready at ${baseUrl} (template=appointment_reminder, language=${templateLanguage}).`);
 
   await client.connect();
   const suffix = Date.now().toString().slice(-5);

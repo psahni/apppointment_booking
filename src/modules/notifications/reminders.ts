@@ -15,8 +15,8 @@ export const REMINDER_OFFSETS_MS: Record<ReminderEvent, number> = {
 
 // Skip any reminder whose send time would fire within 15 minutes of booking/rescheduling.
 export const REMINDER_GRACE_MS = 15 * 60 * 1000;
+export const WHATSAPP_REMINDER_TEMPLATE_NAME = "appointment_reminder";
 
-const templateNameSchema = z.string().regex(/^[a-z0-9_]+$/);
 const templateLanguageSchema = z.string().regex(/^[a-z]{2,3}(?:_[A-Z]{2})?$/);
 
 export function isReminderEvent(event: NotificationEvent): event is ReminderEvent {
@@ -38,24 +38,20 @@ export function remindersEnabled(source: Record<string, string | undefined> = pr
 
 export function readWhatsAppReminderTemplate(
   source: Record<string, string | undefined> = process.env,
-): { name: string; language: string } | null {
-  const rawName = source.WHATSAPP_REMINDER_TEMPLATE_NAME?.trim();
-  if (!rawName) return null;
-  const rawLanguage = source.WHATSAPP_REMINDER_TEMPLATE_LANGUAGE?.trim()
-    || source.WHATSAPP_TEMPLATE_LANGUAGE?.trim()
-    || "en";
-  const name = templateNameSchema.safeParse(rawName);
+): { name: string; language: string } {
+  const rawLanguage = source.WHATSAPP_TEMPLATE_LANGUAGE?.trim() || "en";
   const language = templateLanguageSchema.safeParse(rawLanguage);
-  if (!name.success || !language.success) {
+  if (!language.success) {
     throw new Error("Invalid WhatsApp reminder template configuration. See .env.example.");
   }
-  return { name: name.data, language: language.data };
+  return { name: WHATSAPP_REMINDER_TEMPLATE_NAME, language: language.data };
 }
 
 export function whatsappRemindersQueueEnabled(source: Record<string, string | undefined> = process.env): boolean {
   if (!remindersEnabled(source) || source.WHATSAPP_ENABLED !== "true") return false;
   try {
-    return readWhatsAppReminderTemplate(source) !== null;
+    readWhatsAppReminderTemplate(source);
+    return true;
   } catch {
     return false;
   }
