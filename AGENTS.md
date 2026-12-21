@@ -8,6 +8,14 @@ Read [implementation plan](docs/IMPLEMENTATION_PLAN.md), [architecture](docs/ARC
 
 M1, M2.1 access checks and M2.2 shared clinic login are implemented. `/admin` opens a protected `/admin/workspace` with sign out; only required staff and patient login/logout endpoints are mounted. `/login` supports patient codes and `/appointments` shows explicitly linked bookings. Codes use explicit localhost test mode until an email provider is connected. New patients are registered automatically after code verification; no separate signup or manual patient creation is needed. `/book` provides patient slot selection, details, review and committed confirmation. Staff management #4 and receptionist booking #8 are merged into `main`: active admin/staff use `/admin/book` and `/admin/appointments`; clinic-created appointments never auto-link patient accounts or request WhatsApp delivery. The current focused #9 slice adds the short nonclinical cancellation reason, same-day availability, and a date-filtered booking link to consented WhatsApp cancellation notices. PIN-change screens remain a future task. See the [auth revision](docs/specs/AUTH_CODE_REVISION.md). Keep essential authorization, validation, credential protection and existing login limits; advanced security hardening, including shared request-abuse infrastructure, is a separate M6 task before public launch. Use [README.md](README.md) for actual commands; dev/build use webpack for this environment.
 
+## Release & branch flow (Preview-first)
+
+Always promote changes through `vercel-preview` **before** merging to `main`:
+
+1. **Code:** Implement on a feature branch off `main` and pass local checks (`pnpm check`, integration tests, local scenarios).
+2. **Test on preview:** Apply any new database migrations to Neon Preview (`pnpm db:migrate:preview`), merge the feature branch into `vercel-preview`, push to trigger the Vercel Preview deployment, and verify end-to-end on Preview (including required Preview env vars).
+3. **Merge to `main`:** Only after Preview verification passes and the owner confirms everything is good, merge the PR into `main`, sync local `main`, and close the governing GitHub issue.
+
 ## Task handoff workflow
 
 Follow this flow before starting each new implementation slice: **reconcile merged work → update issues, commit links and labels → explain the next slice and plan → get the owner's approval before implementation.**
