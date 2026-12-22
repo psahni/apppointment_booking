@@ -108,7 +108,11 @@ export function createDoctorAppointmentsService(db: ApplicationDatabase, access:
         : await tx.delete(reservations).where(scope).returning({ id: reservations.id });
       if (changed.length !== 1) throw new Error("Appointment occupancy could not be changed.");
       await tx.insert(bookingAudit).values({ appointmentId: appointment.id, action: "cancelled", actorKind: "staff", actorId: principal.userId, createdAt: now });
-      await events.cancelled?.(tx, { appointmentId: appointment.id, at: now });
+      const hasEmail = (() => {
+        try { return Boolean(getProtection().decrypt(appointment.id, appointment.contactCiphertext).email?.trim()); }
+        catch { return true; }
+      })();
+      await events.cancelled?.(tx, { appointmentId: appointment.id, hasEmail, at: now });
       return receipt;
     }, { isolationLevel: "read committed" });
   }
@@ -241,7 +245,11 @@ export function createDoctorAppointmentsService(db: ApplicationDatabase, access:
           actorId: principal.userId,
           createdAt: now,
         });
-        await events.rescheduled?.(tx, { appointmentId: appointment.id, startsAt: new Date(slot.startsAt), previousStartsAt, previousTimezone, at: now });
+        const hasEmail = (() => {
+          try { return Boolean(getProtection().decrypt(appointment.id, appointment.contactCiphertext).email?.trim()); }
+          catch { return true; }
+        })();
+        await events.rescheduled?.(tx, { appointmentId: appointment.id, startsAt: new Date(slot.startsAt), previousStartsAt, previousTimezone, hasEmail, at: now });
         return { id: appointment.id, startsAt: slot.startsAt, endsAt: slot.endsAt, timezone: config.timezone };
       }, { isolationLevel: "read committed" });
     } catch (error) {

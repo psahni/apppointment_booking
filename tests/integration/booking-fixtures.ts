@@ -4,7 +4,7 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Client } from "pg";
 import { afterAll, beforeAll, beforeEach, expect, inject } from "vitest";
 import { createDatabase } from "@/db/connection";
-import { patientSession, patientUser, staffAccess, staffSession, staffUser } from "@/db/schema/auth";
+import { patientSession, patientUser, patientWhatsappIdentities, staffAccess, staffSession, staffUser, whatsappLoginChallenges } from "@/db/schema/auth";
 import { appointments, bookingAudit, bookingRequests } from "@/db/schema/booking";
 import { clinicSettings } from "@/db/schema/clinic";
 import { whatsappPatientLinks } from "@/db/schema/notifications";
@@ -123,6 +123,8 @@ export function setupBookingIntegration(databaseName: string) {
     await database.db.delete(bookingAudit);
     await database.db.delete(appointments);
     await database.db.delete(clinicSettings);
+    await database.db.delete(whatsappLoginChallenges);
+    await database.db.delete(patientWhatsappIdentities);
     await database.db.delete(whatsappPatientLinks);
     await database.db.delete(patientSession);
     await database.db.insert(patientSession).values(originalPatientSessions);

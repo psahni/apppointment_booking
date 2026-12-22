@@ -7,7 +7,7 @@ import { reservations } from "@/db/schema/scheduling";
 import type { PatientPrincipal } from "@/modules/identity/patient-access";
 import { BookingError, patientCancellationSchema, type CancellationReceipt, type WhatsAppBookingPrincipal } from "./models";
 import type { BookingCancellationEvents } from "./events";
-import { verifiedPatientEmail } from "./access";
+import { verifiedPatientIdentity } from "./access";
 import { isLateCancellation } from "./cancellation-policy";
 import { suppressPendingReminders } from "@/modules/notifications/reminders";
 
@@ -22,7 +22,7 @@ async function cancelPatientAppointment(tx: Transaction, patient: WhatsAppBookin
   if (!doctor) throw notFound();
   // Recheck inside the transaction after the shared schedule lock. Do not borrow
   // another pool connection here: other schedule writers may occupy the pool.
-  if (!await verifiedPatientEmail(tx, patient)) throw signInRequired();
+  if (!await verifiedPatientIdentity(tx, patient)) throw signInRequired();
   const [appointment] = await tx.select({ id: appointments.id, status: appointments.status,
     startsAt: appointments.startsAt, reservationId: appointments.reservationId }).from(appointments)
     .where(and(eq(appointments.id, appointmentId), eq(appointments.doctorId, 1), eq(appointments.patientUserId, patient.userId))).for("update");
@@ -45,7 +45,7 @@ async function cancelPatientAppointment(tx: Transaction, patient: WhatsAppBookin
 
 export async function readWhatsAppCancellableAppointments(tx: Transaction, patient: WhatsAppBookingPrincipal, now: Date,
   { appointmentId, offset = 0, limit = 1 }: { appointmentId?: string; offset?: number; limit?: number } = {}) {
-  if (!await verifiedPatientEmail(tx, patient)) throw signInRequired();
+  if (!await verifiedPatientIdentity(tx, patient)) throw signInRequired();
   return tx.select({ id: appointments.id, startsAt: appointments.startsAt, timezone: appointments.timezone })
     .from(appointments).where(and(eq(appointments.doctorId, 1), eq(appointments.patientUserId, patient.userId),
       eq(appointments.status, "confirmed"), gt(appointments.startsAt, now),
