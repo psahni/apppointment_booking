@@ -1,9 +1,11 @@
 import "server-only";
 import { and, asc, eq, gt, gte, lt, lte, or, sql } from "drizzle-orm";
 import type { ApplicationDatabase } from "@/db/connection";
+import { appointments } from "@/db/schema/booking";
 import { doctorProfile } from "@/db/schema/clinic";
 import { dayOverrides, reservations } from "@/db/schema/scheduling";
 import { readClinicConfiguration } from "@/modules/clinic/repository";
+import { readActiveVisitTypes } from "@/modules/clinic/visit-types";
 import type { ClinicConfiguration } from "@/modules/clinic/configuration";
 import type { ClinicPrincipal } from "@/modules/identity/access";
 import { addDays, clinicDate, dayBounds, effectiveHours, generateSlots, instantLabel, localInstant, type Slot } from "./engine";
@@ -51,14 +53,29 @@ export function createSchedulingService(db: ApplicationDatabase, access: AdminAc
       const startDate = dates[0], endDate = dates.at(-1)!;
       const view: CalendarView = { configured: !!config, date, today, timezone, mode: query.view, startDate, endDate, days: [] };
       if (!config) return view;
+      const activeVisitTypes = await readActiveVisitTypes(tx);
+      const defaultType = activeVisitTypes.find((entry) => entry.isDefault) ?? activeVisitTypes[0];
+      const slotOptions = {
+        durationMinutes: defaultType?.durationMinutes ?? config.durationMinutes,
+        multiVisitTypeGrid: activeVisitTypes.length > 1,
+      };
       const overrides = await tx.select().from(dayOverrides).where(and(
         eq(dayOverrides.doctorId, 1), gte(dayOverrides.date, startDate), lte(dayOverrides.date, endDate),
       ));
-      const occupied = await tx.select().from(reservations)
+      const occupied = await tx.select({
+        id: reservations.id,
+        kind: reservations.kind,
+        startsAt: reservations.startsAt,
+        endsAt: reservations.endsAt,
+        reason: reservations.reason,
+        visitTypeName: appointments.visitTypeName,
+        durationMinutes: appointments.durationMinutes,
+      }).from(reservations)
+        .leftJoin(appointments, eq(appointments.reservationId, reservations.id))
         .where(and(eq(reservations.doctorId, 1), reservationMatchesDate(startDate, timezone, endDate)))
         .orderBy(asc(reservations.startsAt));
       const byDate = new Map(overrides.map((row) => [row.date, row]));
-      view.days = dates.map((day) => buildCalendarDay(config, day, byDate.get(day) ?? null, occupied, now));
+      view.days = dates.map((day) => buildCalendarDay(config, day, byDate.get(day) ?? null, occupied, now, slotOptions));
       return view;
     }, { isolationLevel: "repeatable read", accessMode: "read only" });
   }
@@ -71,6 +88,12 @@ export function createSchedulingService(db: ApplicationDatabase, access: AdminAc
       const date = dateSchema.parse(selected ?? today);
       const empty: AvailabilityView = { configured: false, date, today, maxOverrideDate: addDays(today, 365), timezone, weeklyHours: [], effectiveHours: [], override: null, blocks: [], slots: [], outsideWindow: false };
       if (!config) return empty;
+      const activeVisitTypes = await readActiveVisitTypes(tx);
+      const defaultType = activeVisitTypes.find((entry) => entry.isDefault) ?? activeVisitTypes[0];
+      const slotOptions = {
+        durationMinutes: defaultType?.durationMinutes ?? config.durationMinutes,
+        multiVisitTypeGrid: activeVisitTypes.length > 1,
+      };
       const [override] = await tx.select().from(dayOverrides).where(and(eq(dayOverrides.doctorId, 1), eq(dayOverrides.date, date)));
       const occupied = await tx.select().from(reservations)
         .where(and(eq(reservations.doctorId, 1), reservationMatchesDate(date, timezone)))
@@ -79,7 +102,7 @@ export function createSchedulingService(db: ApplicationDatabase, access: AdminAc
         ...empty, configured: true, override: override ?? null,
         weeklyHours: effectiveHours(config, date, null), effectiveHours: effectiveHours(config, date, override ?? null),
         blocks: occupied.filter((row) => row.kind === "block").map((row) => ({ id: row.id, startsAt: row.startsAt.toISOString(), endsAt: row.endsAt.toISOString(), reason: row.reason, label: `${instantLabel(row.startsAt, timezone, date)} – ${instantLabel(row.endsAt, timezone, date)}` })),
-        slots: generateSlots(config, date, override ?? null, occupied, now),
+        slots: generateSlots(config, date, override ?? null, occupied, now, slotOptions),
         outsideWindow: date < today || date > addDays(today, config.bookingHorizonDays),
       };
     }, { isolationLevel: "repeatable read", accessMode: "read only" });

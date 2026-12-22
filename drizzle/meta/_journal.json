@@ -169,6 +169,13 @@
       "when": 1797685000000,
       "tag": "0023_appointment_reminders",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797865000000,
+      "tag": "0024_visit_types",
+      "breakpoints": true
     }
   ]
 }

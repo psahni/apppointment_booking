@@ -38,7 +38,14 @@ export function createClinicAvailabilityHandler(getService: () => ReturnType<typ
   return async (request: Request) => {
     if (request.method !== "GET") return jsonPrivate({ error: "Method not allowed." }, 405);
     const params = new URL(request.url).searchParams;
-    try { return jsonPrivate(await getService().view(request.headers, params.get("date") ?? undefined, params.get("excludeAppointmentId") ?? undefined)); }
+    try {
+      return jsonPrivate(await getService().view(
+        request.headers,
+        params.get("date") ?? undefined,
+        params.get("excludeAppointmentId") ?? undefined,
+        params.get("visitTypeId") ?? undefined,
+      ));
+    }
     catch (error) { return failure(error); }
   };
 }

@@ -12,12 +12,14 @@ const subscribeToHydration = () => () => {};
 export function DoctorReschedule({
   id,
   name,
+  visitLabel,
   currentDate,
   currentTime,
   timezone,
 }: {
   id: string;
   name: string;
+  visitLabel?: string;
   currentDate: string;
   currentTime: string;
   timezone: string;
@@ -128,7 +130,7 @@ export function DoctorReschedule({
           </Button>
         </div>
         <p className="mt-2 text-sm text-muted-foreground">
-          {name} — currently {currentTime} ({timezone}). The original slot stays reserved until you confirm.
+          {name}{visitLabel ? ` (${visitLabel})` : ""} — currently {currentTime} ({timezone}). The original slot stays reserved until you confirm.
         </p>
 
         <form

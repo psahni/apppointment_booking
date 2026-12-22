@@ -34,12 +34,13 @@ import {
   timesMessage,
   unrecognizedMenuMessage,
   unsupportedMessageTypeFallback,
+  visitTypesMessage,
   withClinicContact,
 } from "./conversation-messages";
 import { MetaConversationSendError, type ConversationMessage, type ConversationSender } from "./meta-conversation";
 
-type State = "MAIN_MENU" | "WAITING_FOR_NAME" | "WAITING_FOR_EMAIL" | "WAITING_FOR_CODE" | "CONFIRMING_NUMBER_REPLACEMENT" | "SELECTING_DATE" | "SELECTING_SLOT" | "CONFIRMING_BOOKING" | "BOOKING_COMPLETED" | "SUPPORT_REQUESTED" | "SELECTING_CANCELLATION" | "CONFIRMING_CANCELLATION";
-type Data = { phone: string; name?: string; email?: string; patientUserId?: string; patientSessionId?: string; linkHash?: string; previousLinkHash?: string; date?: string; dateNextCursor?: string; startsAt?: string; requestId?: string; slotPage?: number; lastInboundId?: string; lastReply?: ConversationMessage;
+type State = "MAIN_MENU" | "WAITING_FOR_NAME" | "WAITING_FOR_EMAIL" | "WAITING_FOR_CODE" | "CONFIRMING_NUMBER_REPLACEMENT" | "SELECTING_VISIT_TYPE" | "SELECTING_DATE" | "SELECTING_SLOT" | "CONFIRMING_BOOKING" | "BOOKING_COMPLETED" | "SUPPORT_REQUESTED" | "SELECTING_CANCELLATION" | "CONFIRMING_CANCELLATION";
+type Data = { phone: string; name?: string; email?: string; patientUserId?: string; patientSessionId?: string; linkHash?: string; previousLinkHash?: string; visitTypeId?: string; visitTypeName?: string; visitTypeDurationMinutes?: number; date?: string; dateNextCursor?: string; startsAt?: string; requestId?: string; slotPage?: number; lastInboundId?: string; lastReply?: ConversationMessage;
   intent?: "cancel"; cancellationOffset?: number; cancellation?: { appointmentId: string; confirmationId: string; startsAt?: string }; ambiguousAttempts?: number;
 };
 type PatientAuthApi = {
@@ -91,24 +92,51 @@ export function createWhatsAppConversationService(
     return appointment;
   }
 
-  async function dateChoices(startDate?: string) {
-    const first = await slots.read(startDate);
+  async function dateChoices(startDate?: string, visitTypeId?: string) {
+    const options = visitTypeId ? { visitTypeId } : undefined;
+    const first = await slots.read(startDate, options);
     if (!first.configured || first.noAvailableDates) return { first, days: [] as { date: string; available: number }[] };
     const days: { date: string; available: number }[] = [];
     let cursor = Date.parse(`${startDate ?? first.today}T00:00:00Z`);
     for (; cursor <= Date.parse(`${first.lastDate}T00:00:00Z`) && days.length < 8; cursor += DAY_MS) {
       const date = new Date(cursor).toISOString().slice(0, 10);
-      const view = await slots.read(date), available = view.slots.filter((slot) => slot.availability === "available").length;
+      const view = await slots.read(date, options), available = view.slots.filter((slot) => slot.availability === "available").length;
       if (available) days.push({ date, available });
     }
     return { first, days, nextCursor: cursor <= Date.parse(`${first.lastDate}T00:00:00Z`) ? new Date(cursor).toISOString().slice(0, 10) : undefined };
   }
 
   async function openDates(data: Data): Promise<ConversationMessage> {
-    const choices = await dateChoices().catch(() => null);
+    const choices = await dateChoices(undefined, data.visitTypeId).catch(() => null);
     data.dateNextCursor = choices?.nextCursor;
     if (!choices) return text("Your email is verified. Dates are temporarily unavailable. Send View dates to try again.");
     return choices.days.length ? datesMessage(choices.days, choices.nextCursor) : text("There are no available appointment times right now. Send Cancel to return to the main menu.");
+  }
+
+  async function openBookingStart(data: Data): Promise<{ state: "SELECTING_VISIT_TYPE" | "SELECTING_DATE"; reply: ConversationMessage }> {
+    const first = await slots.read().catch(() => null);
+    const activeVisitTypes = first?.visitTypes ?? [];
+    delete data.date;
+    delete data.dateNextCursor;
+    delete data.startsAt;
+    delete data.requestId;
+    delete data.slotPage;
+    if (activeVisitTypes.length > 1) {
+      delete data.visitTypeId;
+      delete data.visitTypeName;
+      delete data.visitTypeDurationMinutes;
+      return { state: "SELECTING_VISIT_TYPE", reply: visitTypesMessage(activeVisitTypes) };
+    }
+    if (activeVisitTypes.length === 1) {
+      data.visitTypeId = activeVisitTypes[0].id;
+      data.visitTypeName = activeVisitTypes[0].name;
+      data.visitTypeDurationMinutes = activeVisitTypes[0].durationMinutes;
+    } else {
+      delete data.visitTypeId;
+      delete data.visitTypeName;
+      delete data.visitTypeDurationMinutes;
+    }
+    return { state: "SELECTING_DATE", reply: await openDates(data) };
   }
 
   function verifiedPrincipal(data: Data): WhatsAppBookingPrincipal | null {
@@ -182,8 +210,9 @@ export function createWhatsAppConversationService(
     };
     const availableDaysFrom = async (dates: string[]) => {
       const days: { date: string; available: number }[] = [];
+      const options = data.visitTypeId ? { visitTypeId: data.visitTypeId } : undefined;
       for (const date of dates) {
-        const view = await slots.read(date).catch(() => null);
+        const view = await slots.read(date, options).catch(() => null);
         const available = view?.slots.filter((slot) => slot.availability === "available").length ?? 0;
         if (available) days.push({ date, available });
       }
@@ -355,7 +384,11 @@ export function createWhatsAppConversationService(
           if (linked) {
             data = { phone, name: data.name, intent: data.intent, email: email.data, patientUserId: linked.userId, linkHash };
             if (data.intent === "cancel") reply = await openCancellation();
-            else { state = "SELECTING_DATE"; reply = await openDates(data); }
+            else {
+              const next = await openBookingStart(data);
+              state = next.state;
+              reply = next.reply;
+            }
           } else {
             try {
               await patientAuth.api.sendVerificationOTP({ body: { email: email.data, type: "sign-in" } });
@@ -387,8 +420,9 @@ export function createWhatsAppConversationService(
           if (data.intent === "cancel") {
             reply = await openCancellation();
           } else if (link?.linkHash === linkHash) {
-            state = "SELECTING_DATE";
-            reply = await openDates(data);
+            const next = await openBookingStart(data);
+            state = next.state;
+            reply = next.reply;
           } else {
             data.previousLinkHash = link?.linkHash;
             state = "CONFIRMING_NUMBER_REPLACEMENT";
@@ -419,33 +453,76 @@ export function createWhatsAppConversationService(
               reply = text("The linked number changed. Enter your email to verify again.");
             } else {
               data.linkHash = replacementHash;
-              state = "SELECTING_DATE";
-              reply = await openDates(data);
+              const next = await openBookingStart(data);
+              state = next.state;
+              reply = next.reply;
             }
           }
         } else {
-          state = "SELECTING_DATE";
-          reply = await openDates(data);
+          const next = await openBookingStart(data);
+          state = next.state;
+          reply = next.reply;
         }
         delete data.previousLinkHash;
       } else if (/^\d{4,6}$/.test(normalized)) return null;
       else if (recordAmbiguity() >= HANDOFF_THRESHOLD) reply = await handoffReply();
       else reply = text("Choose Replace number, Keep linked number, or Cancel.");
+    } else if (state === "SELECTING_VISIT_TYPE") {
+      if (/^\d{4,6}$/.test(normalized)) return null;
+      const first = await slots.read().catch(() => null);
+      const activeVisitTypes = first?.visitTypes ?? [];
+      if (activeVisitTypes.length <= 1) {
+        const next = await openBookingStart(data);
+        state = next.state;
+        reply = next.reply;
+      } else if (normalized.startsWith("VT:")) {
+        const selectedId = normalized.slice(3);
+        const matched = activeVisitTypes.find((type) => type.id === selectedId);
+        if (matched) {
+          resetAmbiguity();
+          data.visitTypeId = matched.id;
+          data.visitTypeName = matched.name;
+          data.visitTypeDurationMinutes = matched.durationMinutes;
+          state = "SELECTING_DATE";
+          reply = await openDates(data);
+        } else {
+          reply = visitTypesMessage(activeVisitTypes, "That visit type is no longer available. Please choose an active visit type, or send Cancel to return to the main menu.");
+        }
+      } else if (isStaleInteractiveId(normalized)) {
+        reply = recordAmbiguity() >= HANDOFF_THRESHOLD
+          ? await handoffReply()
+          : visitTypesMessage(activeVisitTypes, "That button is from an earlier step. Please choose a visit type from the list, or send Cancel to return to the main menu.");
+      } else {
+        const matched = activeVisitTypes.find((type) => type.name.toLowerCase() === command);
+        if (matched) {
+          resetAmbiguity();
+          data.visitTypeId = matched.id;
+          data.visitTypeName = matched.name;
+          data.visitTypeDurationMinutes = matched.durationMinutes;
+          state = "SELECTING_DATE";
+          reply = await openDates(data);
+        } else if (recordAmbiguity() >= HANDOFF_THRESHOLD) {
+          reply = await handoffReply();
+        } else {
+          reply = visitTypesMessage(activeVisitTypes, "Please choose a visit type from the list, or send Cancel to return to the main menu.");
+        }
+      }
     } else if (state === "SELECTING_DATE") {
       // A second code can arrive after the first advanced this chat. Keep its date reply cached.
       if (/^\d{4,6}$/.test(normalized)) return null;
+      const slotOptions = data.visitTypeId ? { visitTypeId: data.visitTypeId } : undefined;
       if (normalized.startsWith("D:MORE:")) {
         resetAmbiguity();
-        const cursor = normalized.slice("D:MORE:".length), choices = await dateChoices(cursor);
+        const cursor = normalized.slice("D:MORE:".length), choices = await dateChoices(cursor, data.visitTypeId);
         data.dateNextCursor = choices.nextCursor;
         reply = choices.days.length ? datesMessage(choices.days, choices.nextCursor) : text("There are no more available dates. Send Cancel to return to the main menu.");
       } else if (normalized.startsWith("D:")) {
         resetAmbiguity();
         const date = normalized.slice(2);
-        const view = date ? await slots.read(date).catch(() => null) : null;
+        const view = date ? await slots.read(date, slotOptions).catch(() => null) : null;
         const available = view?.slots.filter((slot) => slot.availability === "available") ?? [];
         if (!view || !available.length) {
-          const choices = await dateChoices(); data.dateNextCursor = choices.nextCursor; reply = choices.days.length ? datesMessage(choices.days, choices.nextCursor) : text("No appointment times are currently available. Send Cancel to return to the main menu.");
+          const choices = await dateChoices(undefined, data.visitTypeId); data.dateNextCursor = choices.nextCursor; reply = choices.days.length ? datesMessage(choices.days, choices.nextCursor) : text("No appointment times are currently available. Send Cancel to return to the main menu.");
         } else {
           data.date = date; data.slotPage = 0; state = "SELECTING_SLOT";
           reply = timesMessage(date, view.timezone, available, 0);
@@ -454,14 +531,14 @@ export function createWhatsAppConversationService(
         if (recordAmbiguity() >= HANDOFF_THRESHOLD) {
           reply = await handoffReply();
         } else {
-          const choices = await dateChoices();
+          const choices = await dateChoices(undefined, data.visitTypeId);
           data.dateNextCursor = choices.nextCursor;
           reply = choices.days.length
             ? datesMessage(choices.days, choices.nextCursor, "That button is from an earlier step. Please choose an available date from the list, or send Cancel to return to the main menu.")
             : text("No appointment times are currently available. Send Cancel to return to the main menu.");
         }
       } else {
-        const choices = await dateChoices();
+        const choices = await dateChoices(undefined, data.visitTypeId);
         data.dateNextCursor = choices.nextCursor;
         if (!choices.first.configured || choices.first.noAvailableDates) {
           reply = text("No appointment times are currently available. Send Cancel to return to the main menu.");
@@ -469,7 +546,7 @@ export function createWhatsAppConversationService(
           const parsed = parseDateInput(normalized, { today: choices.first.today, lastDate: choices.first.lastDate });
           if (parsed.kind === "exact") {
             resetAmbiguity();
-            const view = await slots.read(parsed.date).catch(() => null);
+            const view = await slots.read(parsed.date, slotOptions).catch(() => null);
             const available = view?.slots.filter((slot) => slot.availability === "available") ?? [];
             if (view && available.length) {
               data.date = parsed.date; data.slotPage = 0; state = "SELECTING_SLOT";
@@ -513,35 +590,41 @@ export function createWhatsAppConversationService(
         }
       }
     } else if (state === "SELECTING_SLOT") {
+      const slotOptions = data.visitTypeId ? { visitTypeId: data.visitTypeId } : undefined;
       if (normalized === "S:MORE" || normalized === "S:PREVIOUS") {
         resetAmbiguity();
-        const view = data.date ? await slots.read(data.date).catch(() => null) : null;
+        const view = data.date ? await slots.read(data.date, slotOptions).catch(() => null) : null;
         const available = view?.slots.filter((choice) => choice.availability === "available") ?? [];
         const page = Math.max(0, (data.slotPage ?? 0) + (normalized === "S:MORE" ? 1 : -1)); data.slotPage = page;
         reply = view && data.date ? timesMessage(data.date, view.timezone, available, page) : text("Please choose an available date again.");
       } else if (normalized.startsWith("S:")) {
         resetAmbiguity();
         const startsAt = normalized.slice(2);
-        const view = data.date ? await slots.read(data.date).catch(() => null) : null;
+        const view = data.date ? await slots.read(data.date, slotOptions).catch(() => null) : null;
         const slot = view?.slots.find((choice) => choice.startsAt === startsAt && choice.availability === "available");
         if (!slot || !view || !data.name || !verifiedPrincipal(data)) {
-          state = "SELECTING_DATE"; const choices = await dateChoices(); data.dateNextCursor = choices.nextCursor; reply = choices.days.length ? datesMessage(choices.days, choices.nextCursor) : text("No appointment times are currently available.");
+          state = "SELECTING_DATE"; const choices = await dateChoices(undefined, data.visitTypeId); data.dateNextCursor = choices.nextCursor; reply = choices.days.length ? datesMessage(choices.days, choices.nextCursor) : text("No appointment times are currently available.");
         } else {
           data.startsAt = slot.startsAt; data.requestId = uuid(); state = "CONFIRMING_BOOKING";
-          reply = bookingSummaryMessage(data.name, slot.startsAt, view.timezone);
+          reply = bookingSummaryMessage(
+            data.name,
+            slot.startsAt,
+            view.timezone,
+            data.visitTypeName ? { name: data.visitTypeName, durationMinutes: data.visitTypeDurationMinutes } : undefined,
+          );
         }
       } else if (isStaleInteractiveId(normalized)) {
         if (recordAmbiguity() >= HANDOFF_THRESHOLD) {
           reply = await handoffReply();
         } else {
-          const view = data.date ? await slots.read(data.date).catch(() => null) : null;
+          const view = data.date ? await slots.read(data.date, slotOptions).catch(() => null) : null;
           const available = view?.slots.filter((choice) => choice.availability === "available") ?? [];
           reply = view && data.date && available.length
             ? timesMessage(data.date, view.timezone, available, data.slotPage ?? 0, "That button is from an earlier step. Please choose an available time from the list, or send Cancel to return to the main menu.")
             : text("Please choose an available time from the list, or send Cancel to return to the main menu.");
         }
       } else {
-        const view = data.date ? await slots.read(data.date).catch(() => null) : null;
+        const view = data.date ? await slots.read(data.date, slotOptions).catch(() => null) : null;
         const available = view?.slots.filter((choice) => choice.availability === "available") ?? [];
         if (!view || !data.date || !available.length) {
           reply = text("Please choose an available time from the list, or send Cancel to return to the main menu.");
@@ -584,7 +667,12 @@ export function createWhatsAppConversationService(
           const contact = await clinicContact();
           try {
             const receipt = await booking.bookForWhatsApp(principal, {
-              requestId: data.requestId, startsAt: data.startsAt, name: data.name, phone, whatsappConsent: normalized === "confirm_updates",
+              requestId: data.requestId,
+              startsAt: data.startsAt,
+              ...(data.visitTypeId ? { visitTypeId: data.visitTypeId } : {}),
+              name: data.name,
+              phone,
+              whatsappConsent: normalized === "confirm_updates",
             });
             state = "BOOKING_COMPLETED";
             reply = withClinicContact(confirmationBody(receipt), contact);
@@ -593,6 +681,10 @@ export function createWhatsAppConversationService(
               data = { phone, name: data.name };
               state = "WAITING_FOR_EMAIL";
               reply = text("Your verification is no longer current. Enter your email to verify again.");
+            } else if (error instanceof BookingError && error.code === "VISIT_TYPE_UNAVAILABLE") {
+              const next = await openBookingStart(data);
+              state = next.state;
+              reply = next.reply;
             } else if (error instanceof BookingError && error.code === "PATIENT_CANCELLATION_COOLDOWN") {
               delete data.startsAt;
               delete data.requestId;
@@ -602,7 +694,7 @@ export function createWhatsAppConversationService(
               delete data.startsAt;
               delete data.requestId;
               state = "SELECTING_DATE";
-              const choices = await dateChoices();
+              const choices = await dateChoices(undefined, data.visitTypeId);
               data.dateNextCursor = choices.nextCursor;
               reply = choices.days.length
                 ? datesMessage(choices.days, choices.nextCursor, `${error.message} Choose another available date, or send Cancel to return to the main menu.`)
@@ -611,7 +703,7 @@ export function createWhatsAppConversationService(
               delete data.startsAt;
               delete data.requestId;
               state = "SELECTING_DATE";
-              const choices = await dateChoices();
+              const choices = await dateChoices(undefined, data.visitTypeId);
               data.dateNextCursor = choices.nextCursor;
               reply = choices.days.length
                 ? text("That time is no longer available. Please choose another date.")

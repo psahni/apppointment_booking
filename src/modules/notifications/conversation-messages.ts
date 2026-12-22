@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { formatVisitTypeMeta, type VisitTypeSummary } from "@/modules/clinic/visit-types-model";
 import type { ConversationMessage } from "./meta-conversation";
 
 export const emailSchema = z.string().trim().toLowerCase().max(254).pipe(z.email());
@@ -86,8 +87,29 @@ export function handoffMessage(
   };
 }
 
-export function confirmationBody(visit: { id: string; startsAt: string; timezone: string }) {
-  return `Your appointment is confirmed for ${shortTime(visit.startsAt, visit.timezone)} (${visit.timezone}). Reference: ${visit.id.slice(0, 8)}.`;
+export function confirmationBody(visit: { id: string; startsAt: string; timezone: string; visitTypeName?: string | null; durationMinutes?: number }) {
+  const visitInfo = visit.visitTypeName
+    ? ` Visit type: ${visit.visitTypeName}${visit.durationMinutes ? ` (${visit.durationMinutes} min)` : ""}.`
+    : "";
+  return `Your appointment is confirmed for ${shortTime(visit.startsAt, visit.timezone)} (${visit.timezone}).${visitInfo} Reference: ${visit.id.slice(0, 8)}.`;
+}
+
+export function visitTypesMessage(
+  visitTypes: Pick<VisitTypeSummary, "id" | "name" | "durationMinutes" | "feeLabel">[],
+  body = "Choose a visit type, or send Cancel to return to the main menu.",
+): ConversationMessage {
+  const rows = visitTypes.slice(0, 10).map((type) => ({
+    id: `VT:${type.id}`,
+    title: type.name.slice(0, 24),
+    description: formatVisitTypeMeta(type).slice(0, 72),
+  }));
+  return {
+    type: "list",
+    body,
+    button: "View visit types",
+    section: "Visit types",
+    rows,
+  };
 }
 
 export function datesMessage(
@@ -211,10 +233,18 @@ export function numberReplacementMessage(): ConversationMessage {
   };
 }
 
-export function bookingSummaryMessage(name: string, startsAt: string, timezone: string): ConversationMessage {
+export function bookingSummaryMessage(
+  name: string,
+  startsAt: string,
+  timezone: string,
+  visitType?: { name: string; durationMinutes?: number },
+): ConversationMessage {
+  const visitLine = visitType
+    ? `\nVisit type: ${visitType.name}${visitType.durationMinutes ? ` (${visitType.durationMinutes} min)` : ""}`
+    : "";
   return {
     type: "buttons",
-    body: `Appointment summary\nName: ${name}\nDate and time: ${shortTime(startsAt, timezone)} (${timezone})\n\nChoose whether to receive WhatsApp appointment updates.`,
+    body: `Appointment summary\nName: ${name}${visitLine}\nDate and time: ${shortTime(startsAt, timezone)} (${timezone})\n\nChoose whether to receive WhatsApp appointment updates.`,
     buttons: [
       { id: "confirm_updates", title: "Confirm + updates" },
       { id: "confirm_no_updates", title: "Confirm only" },

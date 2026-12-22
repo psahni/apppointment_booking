@@ -7,6 +7,7 @@ import { notifications, type NotificationEvent } from "@/db/schema/notifications
 import { doctorProfile } from "@/db/schema/clinic";
 import { dayOverrides, reservations } from "@/db/schema/scheduling";
 import { readClinicConfiguration } from "@/modules/clinic/repository";
+import { readActiveVisitTypes } from "@/modules/clinic/visit-types";
 import type { ClinicPrincipal } from "@/modules/identity/access";
 import { clinicDate, dayBounds, generateSlots } from "@/modules/scheduling/engine";
 import type { ContactProtection } from "./contact-protection";
@@ -52,6 +53,7 @@ export function createDoctorAppointmentsService(db: ApplicationDatabase, access:
       const protection = rows.length ? getProtection() : null;
       return { configured: true, date, timezone: config.timezone, appointments: rows.map((row) => ({
         id: row.id, startsAt: row.startsAt.toISOString(), endsAt: row.endsAt.toISOString(), bookedTimezone: row.timezone,
+        durationMinutes: row.durationMinutes, visitTypeName: row.visitTypeName ?? null,
         status: row.status, patientCancellationLate: row.patientCancellationLate, contact: protection!.decrypt(row.id, row.contactCiphertext),
         notifications: noticesByAppointment.get(row.id) ?? [],
         canCancel: (principal.role === "admin" || row.source === "clinic") && row.status === "confirmed" && row.startsAt > now,
@@ -200,6 +202,7 @@ export function createDoctorAppointmentsService(db: ApplicationDatabase, access:
         }
         const config = await readClinicConfiguration(tx);
         if (!config) throw new BookingError(409, "CLINIC_NOT_READY", "Clinic settings must be saved before rescheduling.");
+        const activeVisitTypes = await readActiveVisitTypes(tx);
         const targetDate = clinicDate(targetStart, config.timezone);
         const bounds = dayBounds(targetDate, config.timezone);
         const [override] = await tx.select().from(dayOverrides)
@@ -211,8 +214,10 @@ export function createDoctorAppointmentsService(db: ApplicationDatabase, access:
           gt(reservations.endsAt, bounds.start),
           ne(reservations.id, appointment.reservationId),
         ));
-        const slot = generateSlots(config, targetDate, override ?? null, occupied, now)
-          .find((candidate) => new Date(candidate.startsAt).getTime() === targetStart.getTime());
+        const slot = generateSlots(config, targetDate, override ?? null, occupied, now, {
+          durationMinutes: appointment.durationMinutes,
+          multiVisitTypeGrid: activeVisitTypes.length > 1,
+        }).find((candidate) => new Date(candidate.startsAt).getTime() === targetStart.getTime());
         if (!slot) {
           throw new BookingError(409, "SLOT_UNAVAILABLE", "That slot is no longer available. Refresh the available times and choose another slot.");
         }
@@ -225,7 +230,7 @@ export function createDoctorAppointmentsService(db: ApplicationDatabase, access:
           startsAt: new Date(slot.startsAt),
           endsAt: new Date(slot.endsAt),
           timezone: config.timezone,
-          durationMinutes: config.durationMinutes,
+          durationMinutes: appointment.durationMinutes,
           bufferBeforeMinutes: config.bufferBeforeMinutes,
           bufferAfterMinutes: config.bufferAfterMinutes,
         }).where(eq(appointments.id, appointment.id));

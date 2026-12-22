@@ -17,6 +17,7 @@ const bookingFields = {
     const year = new Date(value).getUTCFullYear();
     return year >= 1 && year <= 9999;
   }, "Choose a supported appointment date.").transform((value) => new Date(value).toISOString()),
+  visitTypeId: z.uuid().optional(),
   name, phone,
 };
 export const patientBookingDetailsSchema = z.object({ name, phone, whatsappConsent: z.boolean().default(false) }).strict().superRefine((value, ctx) => {
@@ -42,6 +43,7 @@ export type BookingActor =
 export type BookingReceipt = {
   id: string; status: "confirmed"; startsAt: string; endsAt: string; timezone: string;
   durationMinutes: number; bufferBeforeMinutes: number; bufferAfterMinutes: number;
+  visitTypeId?: string | null; visitTypeName?: string | null;
 };
 
 export class BookingError extends Error {

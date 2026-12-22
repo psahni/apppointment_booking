@@ -49,9 +49,14 @@ export function TimeGrid({ calendar, pending, onDay, onSelect }: {
                   if (!position) return null;
                   const style = eventStyles[event.kind];
                   const offset = bounds.minutes !== 1440 ? ` (${clockOffset(event.startsAt, calendar.timezone)})` : "";
+                  const visitMeta = event.kind === "appointment" && event.visitTypeName
+                    ? ` · ${event.visitTypeName}${event.durationMinutes ? ` (${event.durationMinutes} min)` : ""}`
+                    : event.kind === "appointment" && event.durationMinutes
+                      ? ` · ${event.durationMinutes} min`
+                      : "";
                   return <li key={event.id} data-kind={event.kind} className={`calendar-event ${style.classes} ${event.kind === "available" ? "!rounded-none !border-l-0 !bg-transparent hover:!bg-available/70" : ""}`} style={{ top: pixels(position.start), height: (position.end - position.start) * HOUR_HEIGHT / 60 }}>
-                    <button type="button" disabled={pending} aria-label={`${style.label}: ${event.label}${offset}`} title={`${style.label}: ${event.label}${offset}`} onClick={() => onSelect(event)} className="flex h-full w-full min-w-0 items-center gap-1.5 overflow-hidden px-1.5 text-left focus-visible:outline-offset-[-2px] sm:px-2">
-                      <span className="sr-only">{style.label}</span>{event.kind === "available" && <span aria-hidden="true" className="size-1 shrink-0 rounded-full bg-primary/40" />}{event.kind === "appointment" && <CalendarCheck2 aria-hidden="true" className="size-3 shrink-0" />}{event.kind === "block" && <Coffee aria-hidden="true" className="size-3 shrink-0" />}<time dateTime={event.startsAt} className={`truncate ${event.kind === "available" ? "text-[10px] text-muted-foreground" : "font-medium"}`}>{event.kind === "available" ? event.label.split(" – ")[0] : event.label}</time>{event.note && <span className="sr-only">{event.note}</span>}
+                    <button type="button" disabled={pending} aria-label={`${style.label}: ${event.label}${visitMeta}${offset}`} title={`${style.label}: ${event.label}${visitMeta}${offset}`} onClick={() => onSelect(event)} className="flex h-full w-full min-w-0 items-center gap-1.5 overflow-hidden px-1.5 text-left focus-visible:outline-offset-[-2px] sm:px-2">
+                      <span className="sr-only">{style.label}</span>{event.kind === "available" && <span aria-hidden="true" className="size-1 shrink-0 rounded-full bg-primary/40" />}{event.kind === "appointment" && <CalendarCheck2 aria-hidden="true" className="size-3 shrink-0" />}{event.kind === "block" && <Coffee aria-hidden="true" className="size-3 shrink-0" />}<time dateTime={event.startsAt} className={`truncate ${event.kind === "available" ? "text-[10px] text-muted-foreground" : "font-medium"}`}>{event.kind === "available" ? event.label.split(" – ")[0] : `${event.label}${visitMeta}`}</time>{event.note && <span className="sr-only">{event.note}</span>}
                     </button>
                   </li>;
                 })}

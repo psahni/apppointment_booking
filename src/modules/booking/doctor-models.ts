@@ -29,6 +29,7 @@ export const doctorRescheduleSchema = z.object({
 
 export type DoctorAppointment = {
   id: string; startsAt: string; endsAt: string; bookedTimezone: string;
+  durationMinutes: number; visitTypeName: string | null;
   status: "confirmed" | "cancelled" | "completed" | "no_show";
   patientCancellationLate: boolean | null;
   contact: PatientContact; canCancel: boolean; canManageCancellationDetails: boolean; canUpdateStatus: boolean; canReschedule: boolean;

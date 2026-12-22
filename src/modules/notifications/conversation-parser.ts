@@ -214,6 +214,7 @@ export function parseSlotInput<T extends { startsAt: string; label: string }>(
 
 export function isStaleInteractiveId(input: string): boolean {
   return (
+    input.startsWith("VT:") ||
     input.startsWith("D:") ||
     input.startsWith("S:") ||
     input.startsWith("C:SELECT:") ||

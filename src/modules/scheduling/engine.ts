@@ -5,6 +5,19 @@ import { toMinutes, toTime } from "@/modules/clinic/configuration";
 import { clockLabel, SchedulingError, type DateOverride, type Occupancy, type TimeInterval } from "./models";
 
 export type Slot = { startsAt: string; endsAt: string; occupiedStart: string; occupiedEnd: string; label: string };
+export type SlotGenerationOptions = {
+  durationMinutes?: number;
+  multiVisitTypeGrid?: boolean;
+};
+
+export function slotStepMinutes(config: ClinicConfiguration, options?: SlotGenerationOptions): number {
+  const durationMinutes = options?.durationMinutes ?? config.durationMinutes;
+  // Single-type clinics keep exact legacy spacing; multi-type clinics use a 15-minute start grid
+  // (falling back to the visit's own duration when shorter than 15 minutes) so free windows are not wasted.
+  return options?.multiVisitTypeGrid
+    ? Math.min(15, durationMinutes)
+    : config.bufferBeforeMinutes + durationMinutes + config.bufferAfterMinutes;
+}
 
 export function zoned(date: Date, timezone: string) {
   return Temporal.Instant.fromEpochMilliseconds(date.getTime()).toZonedDateTimeISO(timezone);
@@ -56,9 +69,10 @@ function getBookingWindow(config: ClinicConfiguration, now: Date) {
   };
 }
 
-function getCandidateStartMinutes(hours: TimeInterval[], config: ClinicConfiguration): number[] {
-  const { durationMinutes, bufferBeforeMinutes, bufferAfterMinutes } = config;
-  const spacingMinutes = bufferBeforeMinutes + durationMinutes + bufferAfterMinutes;
+function getCandidateStartMinutes(hours: TimeInterval[], config: ClinicConfiguration, options?: SlotGenerationOptions): number[] {
+  const durationMinutes = options?.durationMinutes ?? config.durationMinutes;
+  const { bufferBeforeMinutes, bufferAfterMinutes } = config;
+  const spacingMinutes = slotStepMinutes(config, options);
   const sortedHours = [...hours].sort((a, b) => toMinutes(a.start) - toMinutes(b.start));
   const starts: number[] = [];
 
@@ -72,8 +86,8 @@ function getCandidateStartMinutes(hours: TimeInterval[], config: ClinicConfigura
   return starts;
 }
 
-function resolveSlotTimes(date: string, startMinute: number, config: ClinicConfiguration): SlotTimes | null {
-  const endMinute = startMinute + config.durationMinutes;
+function resolveSlotTimes(date: string, startMinute: number, config: ClinicConfiguration, durationMinutes: number): SlotTimes | null {
+  const endMinute = startMinute + durationMinutes;
   try {
     return {
       occupiedStart: localInstant(date, toTime(startMinute - config.bufferBeforeMinutes), config.timezone),
@@ -87,12 +101,12 @@ function resolveSlotTimes(date: string, startMinute: number, config: ClinicConfi
   }
 }
 
-function hasExpectedDuration(times: SlotTimes, config: ClinicConfiguration): boolean {
+function hasExpectedDuration(times: SlotTimes, config: ClinicConfiguration, durationMinutes: number): boolean {
   const visitDurationMs = times.visitEnd.getTime() - times.visitStart.getTime();
   const occupiedDurationMs = times.occupiedEnd.getTime() - times.occupiedStart.getTime();
-  const occupiedMinutes = config.bufferBeforeMinutes + config.durationMinutes + config.bufferAfterMinutes;
+  const occupiedMinutes = config.bufferBeforeMinutes + durationMinutes + config.bufferAfterMinutes;
   // Valid endpoints can still straddle a clock change that alters the elapsed duration.
-  return visitDurationMs === config.durationMinutes * 60_000 && occupiedDurationMs === occupiedMinutes * 60_000;
+  return visitDurationMs === durationMinutes * 60_000 && occupiedDurationMs === occupiedMinutes * 60_000;
 }
 
 function overlapsOccupiedTime(times: SlotTimes, occupied: Occupancy[]): boolean {
@@ -118,21 +132,23 @@ export function generateSlots(
   override: DateOverride | null,
   occupied: Occupancy[],
   now: Date,
+  options?: SlotGenerationOptions,
 ): Slot[] {
+  const durationMinutes = options?.durationMinutes ?? config.durationMinutes;
   const bookingWindow = getBookingWindow(config, now);
   if (date < bookingWindow.firstDate || date > bookingWindow.lastDate) return [];
 
   const hours = effectiveHours(config, date, override);
   const slots: Slot[] = [];
-  for (const startMinute of getCandidateStartMinutes(hours, config)) {
-    const times = resolveSlotTimes(date, startMinute, config);
-    if (!times || !hasExpectedDuration(times, config)) continue;
+  for (const startMinute of getCandidateStartMinutes(hours, config, options)) {
+    const times = resolveSlotTimes(date, startMinute, config, durationMinutes);
+    if (!times || !hasExpectedDuration(times, config, durationMinutes)) continue;
 
     const visitStartMs = times.visitStart.getTime();
     if (visitStartMs < bookingWindow.earliestStartMs || visitStartMs > bookingWindow.latestStartMs) continue;
     if (overlapsOccupiedTime(times, occupied)) continue;
 
-    slots.push(formatSlot(times, startMinute, config.durationMinutes));
+    slots.push(formatSlot(times, startMinute, durationMinutes));
   }
   return slots;
 }
@@ -142,9 +158,10 @@ export type SlotChoice = Pick<Slot, "startsAt" | "endsAt" | "label"> & { availab
 /** Patient-safe grid: retain appointment conflicts, but keep breaks and other exclusions hidden. */
 export function generateSlotChoices(
   config: ClinicConfiguration, date: string, override: DateOverride | null, occupied: Occupancy[], now: Date,
+  options?: SlotGenerationOptions,
 ): SlotChoice[] {
   const appointments = occupied.filter((row) => row.kind === "appointment");
-  return generateSlots(config, date, override, occupied.filter((row) => row.kind === "block"), now)
+  return generateSlots(config, date, override, occupied.filter((row) => row.kind === "block"), now, options)
     .map(({ startsAt, endsAt, label, occupiedStart, occupiedEnd }) => ({
       startsAt, endsAt, label,
       // Compare saved occupancy (including old buffers) with the candidate's buffers.
