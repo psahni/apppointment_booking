@@ -129,10 +129,10 @@ export function BookingForm({ initial, whatsappDynamicRecipient = false }: { ini
         {availability.visitTypes.map((type) => {
           const active = type.id === availability.selectedVisitTypeId;
           return <button key={type.id} type="button" disabled={locked} aria-pressed={active} onClick={() => selectVisitType(type.id)}
-            className="flex flex-col items-start rounded-lg border bg-card p-4 text-left transition-colors enabled:hover:border-primary enabled:hover:bg-available/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-50 aria-pressed:border-primary aria-pressed:bg-available">
-            <span className="font-semibold text-foreground">{type.name}</span>
-            <span className="mt-1 text-xs font-medium text-primary">{formatVisitTypeMeta(type)}</span>
-            {type.description && <span className="mt-2 text-xs leading-relaxed text-muted-foreground">{type.description}</span>}
+            className="group flex flex-col items-start rounded-lg border bg-card p-4 text-left transition-colors enabled:hover:border-primary enabled:hover:bg-available/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-50 aria-pressed:border-primary aria-pressed:bg-available aria-pressed:text-primary">
+            <span className="font-semibold text-foreground group-aria-pressed:text-current">{type.name}</span>
+            <span className="mt-1 text-xs font-medium text-primary group-aria-pressed:text-current group-aria-pressed:opacity-90">{formatVisitTypeMeta(type)}</span>
+            {type.description && <span className="mt-2 text-xs leading-relaxed text-muted-foreground group-aria-pressed:text-current group-aria-pressed:opacity-80">{type.description}</span>}
           </button>;
         })}
       </div>
