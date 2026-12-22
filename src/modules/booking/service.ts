@@ -8,6 +8,7 @@ import { appointments, bookingAudit, bookingRequests } from "@/db/schema/booking
 import { doctorProfile } from "@/db/schema/clinic";
 import { dayOverrides, reservations } from "@/db/schema/scheduling";
 import { readClinicConfiguration } from "@/modules/clinic/repository";
+import { readActiveVisitTypes } from "@/modules/clinic/visit-types";
 import type { ClinicPrincipal } from "@/modules/identity/access";
 import { clinicDate, dayBounds, generateSlots } from "@/modules/scheduling/engine";
 import type { ContactProtection } from "./contact-protection";
@@ -20,7 +21,7 @@ type BookingAccess = {
   requireClinicAccess(headers: Headers): Promise<ClinicPrincipal>;
   requirePatientAccess(headers: Headers): Promise<{ userId: string; sessionId: string }>;
 };
-type BookingInput = { requestId: string; startsAt: string; name: string; phone: string; email?: string; whatsappConsent?: boolean };
+type BookingInput = { requestId: string; startsAt: string; visitTypeId?: string; name: string; phone: string; email?: string; whatsappConsent?: boolean };
 const RETRY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 async function assertActorActive(tx: Transaction, actor: BookingActor): Promise<string | undefined> {
@@ -59,8 +60,13 @@ export function createBookingService(db: ApplicationDatabase, access: BookingAcc
         const verifiedEmail = await assertActorActive(tx, actor), now = clock();
         const contact: PatientContact = { name: input.name, phone: input.phone, email: verifiedEmail ?? input.email! };
         const whatsappConsent = actor.kind === "patient" && input.whatsappConsent === true;
-        // Preserve fingerprints of pre-integration requests when consent is absent.
-        const fingerprint = protection.fingerprint(JSON.stringify({ startsAt: input.startsAt, ...contact, ...(whatsappConsent ? { whatsappConsent: true } : {}) }));
+        // Preserve fingerprints of pre-integration requests when optional fields are absent.
+        const fingerprint = protection.fingerprint(JSON.stringify({
+          startsAt: input.startsAt,
+          ...contact,
+          ...(whatsappConsent ? { whatsappConsent: true } : {}),
+          ...(input.visitTypeId ? { visitTypeId: input.visitTypeId } : {}),
+        }));
         const requestScope = and(eq(bookingRequests.actorKind, actor.kind), eq(bookingRequests.actorId, actor.userId), eq(bookingRequests.requestId, input.requestId));
         const [previous] = await tx.select().from(bookingRequests).where(requestScope);
         if (previous) {
@@ -71,10 +77,20 @@ export function createBookingService(db: ApplicationDatabase, access: BookingAcc
         }
 
         const config = (await readClinicConfiguration(tx))!;
+        const activeVisitTypes = await readActiveVisitTypes(tx);
+        const selectedVisitType = input.visitTypeId
+          ? activeVisitTypes.find((type) => type.id === input.visitTypeId) ?? null
+          : activeVisitTypes.find((type) => type.isDefault) ?? activeVisitTypes[0] ?? null;
+        if (input.visitTypeId && !selectedVisitType) {
+          throw new BookingError(409, "VISIT_TYPE_UNAVAILABLE", "That visit type is no longer available. Refresh the page and choose an active visit type.");
+        }
+        const durationMinutes = selectedVisitType?.durationMinutes ?? config.durationMinutes;
+        const slotOptions = { durationMinutes, multiVisitTypeGrid: activeVisitTypes.length > 1 };
+
         const date = clinicDate(new Date(input.startsAt), config.timezone), bounds = dayBounds(date, config.timezone);
         const [override] = await tx.select().from(dayOverrides).where(and(eq(dayOverrides.doctorId, 1), eq(dayOverrides.date, date)));
         const occupied = await tx.select().from(reservations).where(and(eq(reservations.doctorId, 1), lt(reservations.startsAt, bounds.end), gt(reservations.endsAt, bounds.start)));
-        const slot = generateSlots(config, date, override ?? null, occupied, now).find((candidate) => candidate.startsAt === input.startsAt);
+        const slot = generateSlots(config, date, override ?? null, occupied, now, slotOptions).find((candidate) => candidate.startsAt === input.startsAt);
         if (!slot) throw new BookingError(409, "SLOT_UNAVAILABLE", "That slot is no longer available. Refresh the available times and choose another slot.");
 
         // The shared doctor lock serializes this check with bookings/cancellations.
@@ -97,15 +113,19 @@ export function createBookingService(db: ApplicationDatabase, access: BookingAcc
         }
 
         const id = randomUUID();
-        const receipt: BookingReceipt = { id, status: "confirmed", startsAt: slot.startsAt, endsAt: slot.endsAt, timezone: config.timezone,
-          durationMinutes: config.durationMinutes, bufferBeforeMinutes: config.bufferBeforeMinutes, bufferAfterMinutes: config.bufferAfterMinutes };
+        const receipt: BookingReceipt = {
+          id, status: "confirmed", startsAt: slot.startsAt, endsAt: slot.endsAt, timezone: config.timezone,
+          durationMinutes, bufferBeforeMinutes: config.bufferBeforeMinutes, bufferAfterMinutes: config.bufferAfterMinutes,
+          ...(selectedVisitType ? { visitTypeId: selectedVisitType.id, visitTypeName: selectedVisitType.name } : {}),
+        };
         const [reservation] = await tx.insert(reservations).values({ doctorId: 1, kind: "appointment", startsAt: new Date(slot.occupiedStart), endsAt: new Date(slot.occupiedEnd) }).returning({ id: reservations.id });
         await tx.insert(appointments).values({ id, doctorId: 1, reservationId: reservation.id,
+          visitTypeId: selectedVisitType?.id ?? null, visitTypeName: selectedVisitType?.name ?? null,
           patientUserId: actor.kind === "patient" ? actor.userId : null, createdByStaffId: actor.kind === "staff" ? actor.userId : null,
           source: actor.kind === "patient" ? "patient" : "clinic", contactCiphertext: protection.encrypt(id, contact),
           whatsappNumberVerified: actor.channel === "whatsapp",
           startsAt: new Date(slot.startsAt), endsAt: new Date(slot.endsAt), timezone: config.timezone,
-          durationMinutes: config.durationMinutes, bufferBeforeMinutes: config.bufferBeforeMinutes, bufferAfterMinutes: config.bufferAfterMinutes, createdAt: now });
+          durationMinutes, bufferBeforeMinutes: config.bufferBeforeMinutes, bufferAfterMinutes: config.bufferAfterMinutes, createdAt: now });
         await tx.insert(bookingAudit).values({ appointmentId: id, actorKind: actor.kind, actorId: actor.userId, createdAt: now });
         await tx.insert(bookingRequests).values({ actorKind: actor.kind, actorId: actor.userId, requestId: input.requestId,
           fingerprint, appointmentId: id, receipt, createdAt: now, expiresAt: new Date(now.getTime() + RETRY_WINDOW_MS) });

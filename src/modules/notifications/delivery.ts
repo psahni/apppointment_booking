@@ -244,6 +244,7 @@ export function createEmailDelivery(
           endsAt: appointments.endsAt,
           timezone: appointments.timezone,
           durationMinutes: appointments.durationMinutes,
+          visitTypeName: appointments.visitTypeName,
           status: appointments.status,
           cancelledAt: appointments.cancelledAt,
           cancelledByStaffId: appointments.cancelledByStaffId,
@@ -312,7 +313,7 @@ function bookingUrlForDate(appUrl: string, startsAt: Date, timezone: string) {
 
 function appointmentEmail(
   event: NotificationEvent,
-  visit: { id: string; startsAt: Date; timezone: string; durationMinutes: number; cancellationReason: string | null },
+  visit: { id: string; startsAt: Date; timezone: string; durationMinutes: number; visitTypeName?: string | null; cancellationReason: string | null },
   sameDaySlots: string[],
   clinic: { clinicName: string; doctorName: string; email: string; phone: string },
   appUrl: string,
@@ -324,9 +325,11 @@ function appointmentEmail(
   const link = bookingUrlForDate(appUrl, visit.startsAt, visit.timezone);
   const contact = clinic.email ? ` at ${clinic.email}` : "";
   const phone = clinic.phone ? ` or ${clinic.phone}` : "";
+  const visitTypeLine = visit.visitTypeName ? [`Visit type: ${visit.visitTypeName}.`] : [];
   const lines = event === "booking_created"
     ? [
       `Your appointment with ${clinic.doctorName} at ${clinic.clinicName} is confirmed.`,
+      ...visitTypeLine,
       `Date and time: ${date} (${visit.timezone})`,
       `Duration: ${visit.durationMinutes} minutes.`,
       `Booking reference: ${visit.id}.`,
@@ -335,6 +338,7 @@ function appointmentEmail(
     : isReminderEvent(event)
       ? [
         `Reminder: your appointment with ${clinic.doctorName} at ${clinic.clinicName} is in ${reminderLeadLabel(event)}.`,
+        ...visitTypeLine,
         `Date and time: ${date} (${visit.timezone})`,
         `Duration: ${visit.durationMinutes} minutes.`,
         `Booking reference: ${visit.id}.`,
@@ -343,6 +347,7 @@ function appointmentEmail(
       : event === "appointment_rescheduled"
         ? [
           `Your appointment with ${clinic.doctorName} at ${clinic.clinicName} has been rescheduled.`,
+          ...visitTypeLine,
           ...(previous ? [`Previous date and time: ${formatDate(previous.startsAt, previous.timezone)} (${previous.timezone})`] : []),
           `New date and time: ${date} (${visit.timezone})`,
           `Duration: ${visit.durationMinutes} minutes.`,
@@ -351,6 +356,7 @@ function appointmentEmail(
         ]
         : [
           `Your appointment with ${clinic.doctorName} at ${clinic.clinicName} has been cancelled.`,
+          ...visitTypeLine,
           `Cancelled appointment: ${date} (${visit.timezone})`,
           `Reason: ${visit.cancellationReason?.replace(/\s+/g, " ").trim() || "The clinic needs to change this appointment."}`,
           sameDaySlots.length

@@ -5,20 +5,25 @@ import { appointments } from "@/db/schema/booking";
 import { notifications, whatsappConsents } from "@/db/schema/notifications";
 import { dayOverrides, reservations } from "@/db/schema/scheduling";
 import { readClinicConfiguration } from "@/modules/clinic/repository";
+import { readActiveVisitTypes } from "@/modules/clinic/visit-types";
 import { clinicDate, dayBounds, generateSlotChoices } from "@/modules/scheduling/engine";
 import { appointmentEmailQueueEnabled } from "./email-provider";
 import { enqueueRemindersForBooking, rescheduleRemindersForAppointment, suppressPendingReminders } from "./reminders";
 
-async function computeSameDaySlots(tx: BookingTransaction, startsAt: Date, at: Date): Promise<string[]> {
+async function computeSameDaySlots(tx: BookingTransaction, startsAt: Date, durationMinutes: number, at: Date): Promise<string[]> {
   const config = await readClinicConfiguration(tx);
   if (!config) return [];
+  const activeVisitTypes = await readActiveVisitTypes(tx);
   const date = clinicDate(startsAt, config.timezone);
   const bounds = dayBounds(date, config.timezone);
   const [override] = await tx.select().from(dayOverrides)
     .where(and(eq(dayOverrides.doctorId, 1), eq(dayOverrides.date, date)));
   const occupied = await tx.select().from(reservations)
     .where(and(eq(reservations.doctorId, 1), lt(reservations.startsAt, bounds.end), gt(reservations.endsAt, bounds.start)));
-  return generateSlotChoices(config, date, override ?? null, occupied, at)
+  return generateSlotChoices(config, date, override ?? null, occupied, at, {
+    durationMinutes,
+    multiVisitTypeGrid: activeVisitTypes.length > 1,
+  })
     .filter((slot) => slot.availability === "available")
     .map((slot) => slot.label);
 }
@@ -76,6 +81,7 @@ export const whatsappCancellationEvents: BookingCancellationEvents = {
         verified: appointments.whatsappNumberVerified,
         patientUserId: appointments.patientUserId,
         startsAt: appointments.startsAt,
+        durationMinutes: appointments.durationMinutes,
       })
       .from(appointments)
       .where(and(
@@ -88,7 +94,7 @@ export const whatsappCancellationEvents: BookingCancellationEvents = {
       eq(whatsappConsents.withdrawn, false),
     ));
     if (!appointment?.verified || !appointment.patientUserId || !consent) return;
-    const sameDaySlots = await computeSameDaySlots(tx, appointment.startsAt, event.at);
+    const sameDaySlots = await computeSameDaySlots(tx, appointment.startsAt, appointment.durationMinutes, event.at);
     await tx.insert(notifications).values({
       channel: "whatsapp",
       appointmentId: event.appointmentId,
@@ -118,11 +124,11 @@ export const emailCancellationEvents: BookingCancellationEvents = {
     // Patient self-cancellations do not queue a cancellation email; staff cancellations do.
     if (event.patientUserId || !appointmentEmailQueueEnabled()) return;
     const [appointment] = await tx
-      .select({ startsAt: appointments.startsAt, cancelledByStaffId: appointments.cancelledByStaffId })
+      .select({ startsAt: appointments.startsAt, durationMinutes: appointments.durationMinutes, cancelledByStaffId: appointments.cancelledByStaffId })
       .from(appointments)
       .where(eq(appointments.id, event.appointmentId));
     if (!appointment?.cancelledByStaffId) return;
-    const sameDaySlots = await computeSameDaySlots(tx, appointment.startsAt, event.at);
+    const sameDaySlots = await computeSameDaySlots(tx, appointment.startsAt, appointment.durationMinutes, event.at);
     await tx.insert(notifications).values({
       channel: "email",
       appointmentId: event.appointmentId,

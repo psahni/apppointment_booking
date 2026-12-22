@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { boolean, check, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { patientUser, staffUser } from "./auth";
-import { doctorProfile } from "./clinic";
+import { doctorProfile, visitTypes } from "./clinic";
 import { reservations } from "./scheduling";
 import type { BookingReceipt } from "@/modules/booking/models";
 
@@ -10,6 +10,8 @@ export const appointments = pgTable("appointments", {
   doctorId: integer("doctor_id").notNull().references(() => doctorProfile.id),
   // Cancellation detaches/releases occupancy while retaining appointment history.
   reservationId: uuid("reservation_id").unique().references(() => reservations.id),
+  visitTypeId: uuid("visit_type_id").references(() => visitTypes.id, { onDelete: "set null" }),
+  visitTypeName: text("visit_type_name"),
   patientUserId: text("patient_user_id").references(() => patientUser.id),
   createdByStaffId: text("created_by_staff_id").references(() => staffUser.id),
   source: text("source").$type<"patient" | "clinic">().notNull(),

@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, integer, pgTable, primaryKey, text, timestamp } from "drizzle-orm/pg-core";
+import { boolean, check, index, integer, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 export const clinicSettings = pgTable("clinic_settings", {
   id: integer("id").primaryKey().default(1),
@@ -37,4 +37,28 @@ export const weeklyHours = pgTable("weekly_hours", {
   primaryKey({ columns: [table.doctorId, table.day, table.startMinute] }),
   check("weekly_hours_day", sql`${table.day} between 0 and 6`),
   check("weekly_hours_interval", sql`${table.startMinute} >= 0 and ${table.endMinute} <= 1439 and ${table.startMinute} < ${table.endMinute}`),
+]);
+
+export const visitTypes = pgTable("visit_types", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  doctorId: integer("doctor_id").notNull().references(() => doctorProfile.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  description: text("description").notNull().default(""),
+  feeLabel: text("fee_label").notNull().default(""),
+  durationMinutes: integer("duration_minutes").notNull(),
+  sortOrder: integer("sort_order").notNull().default(0),
+  isActive: boolean("is_active").notNull().default(true),
+  isDefault: boolean("is_default").notNull().default(false),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  check("visit_type_single_doctor", sql`${table.doctorId} = 1`),
+  check("visit_type_name_length", sql`char_length(${table.name}) between 1 and 80`),
+  check("visit_type_description_length", sql`char_length(${table.description}) <= 200`),
+  check("visit_type_fee_label_length", sql`char_length(${table.feeLabel}) <= 40`),
+  check("visit_type_duration_range", sql`${table.durationMinutes} between 5 and 240`),
+  check("visit_type_sort_order", sql`${table.sortOrder} >= 0`),
+  check("visit_type_default_active", sql`not ${table.isDefault} or ${table.isActive}`),
+  uniqueIndex("visit_type_single_default").on(table.doctorId).where(sql`${table.isDefault} = true`),
+  index("visit_type_doctor_sort").on(table.doctorId, table.sortOrder, table.createdAt),
 ]);

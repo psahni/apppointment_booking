@@ -10,11 +10,14 @@ import { BookingForm } from "./booking-form";
 
 export const dynamic = "force-dynamic";
 
-export default async function BookAppointment({ searchParams }: { searchParams: Promise<{ date?: string }> }) {
-  const { date } = await searchParams;
-  const initial = await getHostedBookingService().view(await headers(), date).catch((error: unknown) => {
+export default async function BookAppointment({ searchParams }: { searchParams: Promise<{ date?: string; visitTypeId?: string }> }) {
+  const { date, visitTypeId } = await searchParams;
+  const initial = await getHostedBookingService().view(await headers(), date, visitTypeId).catch((error: unknown) => {
     if (isAPIError(error) && error.status === "UNAUTHORIZED") {
-      const next = date ? `/book?date=${encodeURIComponent(date)}` : "/book";
+      const params = new URLSearchParams();
+      if (date) params.set("date", date);
+      if (visitTypeId) params.set("visitTypeId", visitTypeId);
+      const next = params.size ? `/book?${params.toString()}` : "/book";
       redirect(`/login?next=${encodeURIComponent(next)}`);
     }
     throw new Error("Available appointments are temporarily unavailable.");

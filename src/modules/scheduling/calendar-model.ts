@@ -13,6 +13,8 @@ export type CalendarEvent = {
   endsAt: string;
   label: string;
   note: string;
+  visitTypeName?: string | null;
+  durationMinutes?: number;
   continuesFromPreviousDay: boolean;
   continuesToNextDay: boolean;
 };

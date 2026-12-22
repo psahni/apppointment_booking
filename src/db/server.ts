@@ -2,9 +2,12 @@ import "server-only";
 import { createDatabase } from "./connection";
 import { readAuthEnvironment } from "@/platform/env";
 
-let database: ReturnType<typeof createDatabase> | undefined;
+// Share one connection pool across webpack-compiled Next.js route modules in the same Node process.
+const globalForDatabase = globalThis as typeof globalThis & {
+  __nuvortiqDatabase?: ReturnType<typeof createDatabase>;
+};
 
 export function getDatabase() {
-  database ??= createDatabase(readAuthEnvironment().DATABASE_URL);
-  return database;
+  globalForDatabase.__nuvortiqDatabase ??= createDatabase(readAuthEnvironment().DATABASE_URL);
+  return globalForDatabase.__nuvortiqDatabase;
 }
