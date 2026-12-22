@@ -1,34 +1,45 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
-import { patientSession, patientUser } from "@/db/schema/auth";
+import { patientUser, patientWhatsappIdentities } from "@/db/schema/auth";
 import { appointments, bookingAudit } from "@/db/schema/booking";
-import { notifications, whatsappConsents, whatsappPatientLinks, whatsappReplyEvents } from "@/db/schema/notifications";
+import { notifications, whatsappConsents, whatsappReplyEvents } from "@/db/schema/notifications";
 import { createPatientBookingAccess } from "@/modules/booking/access";
 import { createDoctorAppointmentsService } from "@/modules/booking/doctor-appointments";
 import { createPatientCancellationService } from "@/modules/booking/patient-cancellation";
 import { createBookingService } from "@/modules/booking/service";
+import { createWhatsAppIdentityCrypto } from "@/modules/identity/whatsapp-login";
 import { createWhatsAppConversationService } from "@/modules/notifications/conversation-service";
 import { createWhatsAppDelivery } from "@/modules/notifications/delivery";
 import { whatsappBookingEvents, whatsappCancellationEvents } from "@/modules/notifications/events";
 import { MetaConversationSendError } from "@/modules/notifications/meta-conversation";
 import { readWhatsAppTokenHealth } from "@/modules/notifications/token-health";
 import { createSlotAvailabilityService } from "@/modules/scheduling/slots";
-import { adminEmail, baseURL, configuration, date, doctorInput, input, setupBookingIntegration } from "./booking-fixtures";
+import { baseURL, configuration, date, doctorInput, input, setupBookingIntegration } from "./booking-fixtures";
 
 const ctx = setupBookingIntegration("whatsapp_conversation_test");
 
 function whatsappConversation(phone: string, conversationClock = ctx.clock) {
-  const waBooking = createBookingService(ctx.database.db, { ...ctx.identity.access, requirePatientAccess: createPatientBookingAccess(ctx.identity.patient) }, ctx.protection, conversationClock, whatsappBookingEvents);
+  const waBooking = createBookingService(
+    ctx.database.db,
+    { ...ctx.identity.access, requirePatientAccess: createPatientBookingAccess(ctx.identity.patient) },
+    ctx.protection,
+    conversationClock,
+    whatsappBookingEvents,
+  );
   const send = vi.fn(async () => {});
-  const flow = createWhatsAppConversationService(ctx.database.db, waBooking, createSlotAvailabilityService(ctx.database.db, conversationClock), ctx.identity.patient, { send }, ctx.protectionKey, conversationClock);
+  const flow = createWhatsAppConversationService(
+    ctx.database.db,
+    waBooking,
+    createSlotAvailabilityService(ctx.database.db, conversationClock),
+    ctx.identity.patient,
+    { send },
+    ctx.protectionKey,
+    conversationClock,
+  );
   return { flow, send, message: (body: string, id: string = randomUUID()) => flow.process(phone, id, body) };
 }
-async function chooseWhatsAppSlot(message: (body: string, id?: string) => ReturnType<ReturnType<typeof createWhatsAppConversationService>["process"]>, email: string, name = "Synthetic WhatsApp Patient") {
-  await message("Hi"); await message("book"); await message(name); await message(email);
-  const dates = await message("0000");
-  return chooseWhatsAppDate(message, dates);
-}
+
 async function chooseWhatsAppDate(
   message: ReturnType<typeof whatsappConversation>["message"],
   dates: Awaited<ReturnType<ReturnType<typeof whatsappConversation>["message"]>>,
@@ -43,6 +54,27 @@ async function chooseWhatsAppDate(
   if (!slotId) throw new Error("No available time option.");
   await message(slotId);
   return { dateId, slotId, startsAt: slotId.slice(2) };
+}
+
+async function chooseWhatsAppSlot(
+  message: ReturnType<typeof whatsappConversation>["message"],
+  name = "Synthetic WhatsApp Patient",
+  dateIndex = 0,
+) {
+  await message("Hi");
+  await message("book");
+  const dates = await message(name);
+  return chooseWhatsAppDate(message, dates, dateIndex);
+}
+
+async function bindPhoneToPatient(phone: string, patientUserId: string) {
+  const crypto = createWhatsAppIdentityCrypto(ctx.protectionKey);
+  await ctx.database.db.insert(patientWhatsappIdentities).values({
+    patientUserId,
+    senderHash: crypto.senderHash(phone),
+    phoneCiphertext: crypto.encryptPhone(patientUserId, phone),
+    verifiedAt: ctx.now,
+  });
 }
 
 describe("WhatsApp conversational booking", () => {
@@ -61,92 +93,60 @@ describe("WhatsApp conversational booking", () => {
     expect(support?.reply.type === "buttons" && support.reply.body).toContain("help@example.test");
 
     const second = whatsappConversation("+919899999992");
-    const slot = await chooseWhatsAppSlot(second.message, `wa-${randomUUID()}@example.test`);
+    const slot = await chooseWhatsAppSlot(second.message);
     expect((await second.message("Cancel."))?.state).toBe("MAIN_MENU");
     expect(await ctx.database.db.select({ id: appointments.id }).from(appointments)).toHaveLength(0);
     expect(slot.startsAt).toContain("T");
   });
 
-  it("expires interrupted conversations and rejects an invalid email code without registering a patient", async () => {
+  it("expires interrupted conversations back to MAIN_MENU after 30 minutes", async () => {
     let instant = new Date(ctx.now);
     const flow = whatsappConversation("+919899999993", () => instant);
-    await flow.message("Hi"); await flow.message("book"); await flow.message("Synthetic Patient");
+    await flow.message("Hi"); await flow.message("book");
+    expect((await flow.message("Synthetic Patient"))?.state).toBe("SELECTING_DATE");
     instant = new Date(instant.getTime() + 31 * 60_000);
-    expect((await flow.message("not an email"))?.state).toBe("MAIN_MENU");
-
-    const email = `bad-code-${randomUUID()}@example.test`, authFlow = whatsappConversation("+919899999994");
-    await authFlow.message("Hi"); await authFlow.message("book"); await authFlow.message("Synthetic Patient"); await authFlow.message(email);
-    expect(await authFlow.message("1111")).toMatchObject({ state: "WAITING_FOR_EMAIL", reply: { type: "text", body: expect.stringContaining("invalid or expired") } });
-    expect((await authFlow.message("D:2026-11-10"))?.state).toBe("WAITING_FOR_EMAIL");
-    expect(await ctx.database.db.select().from(patientUser).where(eq(patientUser.email, email))).toHaveLength(0);
+    expect((await flow.message("random message"))?.state).toBe("MAIN_MENU");
   });
 
-  it("serializes two valid OTP messages and sends only one date picker", async () => {
-    const flow = whatsappConversation("+919899999981"), email = `duplicate-${randomUUID()}@example.test`;
-    await flow.message("book"); await flow.message("Synthetic Patient"); await flow.message(email);
-    flow.send.mockClear();
-    const replies = await Promise.all([flow.message("0000"), flow.message("0000")]);
-    expect(replies.filter(Boolean)).toMatchObject([{ state: "SELECTING_DATE", reply: { type: "list" } }]);
-    expect(flow.send).toHaveBeenCalledTimes(1);
-    const [patient] = await ctx.database.db.select().from(patientUser).where(eq(patientUser.email, email));
-    expect(await ctx.database.db.select().from(patientSession).where(eq(patientSession.userId, patient.id))).toHaveLength(1);
-    expect(await ctx.database.db.select().from(whatsappPatientLinks).where(eq(whatsappPatientLinks.patientUserId, patient.id))).toHaveLength(1);
-  });
+  it("auto-registers a phone-first patient after Name without email OTP and reuses the same account on return", async () => {
+    const phone = "+919899999982";
+    const first = whatsappConversation(phone);
+    await first.message("book");
+    const firstDates = await first.message("Synthetic Patient");
+    expect(firstDates?.state).toBe("SELECTING_DATE");
+    await chooseWhatsAppDate(first.message, firstDates, 0);
+    expect((await first.message("confirm_no_updates"))?.state).toBe("BOOKING_COMPLETED");
 
-  it("verifies a website account on first use and books again from its linked number without a code", async () => {
-    const phone = "+919899999982", verified = whatsappConversation(phone);
-    await verified.message("book"); await verified.message("Synthetic Patient");
-    expect((await verified.message(adminEmail))?.state).toBe("WAITING_FOR_CODE");
-    await chooseWhatsAppDate(verified.message, await verified.message("0000"));
-    expect((await verified.message("confirm_no_updates"))?.state).toBe("BOOKING_COMPLETED");
+    const identities = await ctx.database.db.select().from(patientWhatsappIdentities);
+    expect(identities).toHaveLength(1);
+    const [user] = await ctx.database.db.select().from(patientUser).where(eq(patientUser.id, identities[0].patientUserId));
+    expect(user.emailVerified).toBe(false);
+    expect(user.email).toMatch(/^wa-[a-f0-9]{32}@whatsapp\.local$/);
+
     const returning = whatsappConversation(phone);
     expect((await returning.message("book_appointment"))?.state).toBe("WAITING_FOR_NAME");
-    await returning.message("Synthetic Patient");
-    const dates = await returning.message(adminEmail);
-    expect(dates?.state).toBe("SELECTING_DATE");
-    await chooseWhatsAppDate(returning.message, dates, 1);
+    const nextDates = await returning.message("Synthetic Patient");
+    expect(nextDates?.state).toBe("SELECTING_DATE");
+    await chooseWhatsAppDate(returning.message, nextDates, 1);
     expect((await returning.message("confirm_no_updates"))?.state).toBe("BOOKING_COMPLETED");
-    expect(await ctx.database.db.select().from(appointments)).toHaveLength(2);
-  });
 
-  it("requires a code and explicit replacement on a new number and rejects a stale linked checkout", async () => {
-    const first = whatsappConversation("+919899999983"), second = whatsappConversation("+919899999984");
-    const email = `replacement-${randomUUID()}@example.test`;
-    await first.message("book"); await first.message("Synthetic Patient"); await first.message(email);
-    expect((await first.message("0000"))?.state).toBe("SELECTING_DATE");
-    await first.message("cancel"); await first.message("book"); await first.message("Synthetic Patient");
-    await chooseWhatsAppDate(first.message, await first.message(email));
-    const [original] = await ctx.database.db.select().from(whatsappPatientLinks);
-
-    await second.message("book"); await second.message("Synthetic Patient");
-    expect((await second.message(email))?.state).toBe("WAITING_FOR_CODE");
-    expect((await second.message("0000"))?.state).toBe("CONFIRMING_NUMBER_REPLACEMENT");
-    expect(await ctx.database.db.select().from(whatsappPatientLinks)).toEqual([original]);
-    expect((await second.message("keep_number"))?.state).toBe("SELECTING_DATE");
-    expect(await ctx.database.db.select().from(whatsappPatientLinks)).toEqual([original]);
-    await second.message("cancel"); await second.message("book"); await second.message("Synthetic Patient");
-    expect((await second.message(email))?.state).toBe("WAITING_FOR_CODE");
-    await second.message("0000");
-    expect((await second.message("replace_number"))?.state).toBe("SELECTING_DATE");
-
-    expect((await first.message("confirm_no_updates"))?.state).toBe("WAITING_FOR_EMAIL");
-    expect(await ctx.database.db.select().from(appointments)).toHaveLength(0);
-    expect((await first.message(email))?.state).toBe("WAITING_FOR_CODE");
-    await second.message("cancel"); await second.message("book"); await second.message("Synthetic Patient");
-    expect((await second.message(email))?.state).toBe("SELECTING_DATE");
+    expect(await ctx.database.db.select().from(patientWhatsappIdentities)).toHaveLength(1);
+    const booked = await ctx.database.db.select().from(appointments);
+    expect(booked).toHaveLength(2);
+    expect(booked.every((a) => a.patientUserId === user.id)).toBe(true);
   });
 
   it("offers no dates when the schedule is closed and rechecks a slot taken mid-conversation", async () => {
     const closed = configuration(); closed.weeklyHours.forEach((day) => { day.intervals = []; }); await ctx.clinic.save(ctx.credentials.admin, closed);
     const noSlots = whatsappConversation("+919899999995");
-    await noSlots.message("Hi"); await noSlots.message("book"); await noSlots.message("Synthetic Patient"); await noSlots.message(`wa-${randomUUID()}@example.test`);
-    const empty = await noSlots.message("0000");
+    await noSlots.message("Hi"); await noSlots.message("book");
+    const empty = await noSlots.message("Synthetic Patient");
     expect(empty?.state).toBe("SELECTING_DATE"); expect(empty?.reply.type).toBe("text");
     expect(empty?.reply.type === "text" && empty.reply.body).toContain("no available appointment times");
 
     await ctx.clinic.save(ctx.credentials.admin, configuration());
-    const flow = whatsappConversation("+919899999996"), email = `taken-${randomUUID()}@example.test`;
-    const choice = await chooseWhatsAppSlot(flow.message, email);
+    const flow = whatsappConversation("+919899999996");
+    const choice = await chooseWhatsAppSlot(flow.message);
     await ctx.service.bookPatient(ctx.credentials.other, input(choice.startsAt));
     const result = await flow.message("confirm_updates");
     expect(result?.state).toBe("SELECTING_DATE");
@@ -154,21 +154,35 @@ describe("WhatsApp conversational booking", () => {
     expect(await ctx.database.db.select().from(appointments)).toHaveLength(1);
   });
 
-  it("verifies email, books through the shared transaction and safely replays a webhook", async () => {
-    const email = `wa-${randomUUID()}@example.test`, phone = "+919876543210";
+  it("books phone-first without email through the shared transaction and safely replays a webhook", async () => {
+    const phone = "+919876543210";
     const cfg = configuration();
     cfg.phone = "+911234567890";
     await ctx.clinic.save(ctx.credentials.admin, cfg);
-    const waBooking = createBookingService(ctx.database.db, { ...ctx.identity.access, requirePatientAccess: createPatientBookingAccess(ctx.identity.patient) }, ctx.protection, ctx.clock, whatsappBookingEvents);
+    const waBooking = createBookingService(
+      ctx.database.db,
+      { ...ctx.identity.access, requirePatientAccess: createPatientBookingAccess(ctx.identity.patient) },
+      ctx.protection,
+      ctx.clock,
+      whatsappBookingEvents,
+    );
     const send = vi.fn(async () => {});
-    const flow = createWhatsAppConversationService(ctx.database.db, waBooking, createSlotAvailabilityService(ctx.database.db, ctx.clock), ctx.identity.patient, { send }, ctx.protectionKey, ctx.clock);
+    const flow = createWhatsAppConversationService(
+      ctx.database.db,
+      waBooking,
+      createSlotAvailabilityService(ctx.database.db, ctx.clock),
+      ctx.identity.patient,
+      { send },
+      ctx.protectionKey,
+      ctx.clock,
+    );
     const inbound = (text: string) => flow.process(phone, randomUUID(), text);
     expect((await inbound("Hi"))?.reply.type).toBe("buttons");
-    await inbound("book"); await inbound("Synthetic WhatsApp Patient"); await inbound(email);
-    const codeReply = await inbound("0000");
-    expect(codeReply?.state).toBe("SELECTING_DATE");
-    expect(codeReply?.reply.type).toBe("list");
-    const dateId = codeReply!.reply.type === "list" ? codeReply!.reply.rows[0].id : "";
+    await inbound("book");
+    const datesReply = await inbound("Synthetic WhatsApp Patient");
+    expect(datesReply?.state).toBe("SELECTING_DATE");
+    expect(datesReply?.reply.type).toBe("list");
+    const dateId = datesReply!.reply.type === "list" ? datesReply!.reply.rows[0].id : "";
     const timeReply = await inbound(dateId);
     expect(timeReply?.state).toBe("SELECTING_SLOT");
     const timeId = timeReply!.reply.type === "list" ? timeReply!.reply.rows[0].id : "";
@@ -179,7 +193,9 @@ describe("WhatsApp conversational booking", () => {
     expect(confirmed?.reply).toEqual({ type: "text", body: expect.stringMatching(/appointment is confirmed[\s\S]*Clinic support: \+911234567890/) });
     expect(await ctx.database.db.select({ id: appointments.id }).from(appointments).where(eq(appointments.source, "patient"))).toHaveLength(1);
     const [appointment] = await ctx.database.db.select().from(appointments).where(eq(appointments.source, "patient"));
-    expect(ctx.protection.decrypt(appointment.id, appointment.contactCiphertext)).toMatchObject({ name: "Synthetic WhatsApp Patient", email, phone });
+    const decrypted = ctx.protection.decrypt(appointment.id, appointment.contactCiphertext);
+    expect(decrypted).toEqual({ name: "Synthetic WhatsApp Patient", phone });
+    expect(decrypted.email).toBeUndefined();
     expect(await ctx.database.db.select().from(whatsappConsents).where(eq(whatsappConsents.appointmentId, appointment.id))).toMatchObject([{ consented: true }]);
     expect(await ctx.database.db.select().from(notifications).where(eq(notifications.appointmentId, appointment.id))).toHaveLength(0);
     const replyCount = send.mock.calls.length;
@@ -208,49 +224,49 @@ describe("WhatsApp conversational booking", () => {
     expect(await inbound("Hi")).toMatchObject({ state: "MAIN_MENU", reply: { type: "buttons" } });
   });
 
-  it("offers cancellation only after identifying a patient with an upcoming appointment", async () => {
-    const flow = whatsappConversation("+919899999971");
-    const appointment = await ctx.service.bookPatient(ctx.credentials.patient, input());
+  it("offers cancellation directly by phone identity when upcoming appointments exist, and reports none otherwise", async () => {
+    const phone = "+919899999971";
+    const flow = whatsappConversation(phone);
     const cancelButton = { id: "cancel_appointment", title: "Cancel appointment" };
-    const menu = { type: "buttons", buttons: expect.arrayContaining([cancelButton]) };
-    expect((await flow.message("Hi"))?.reply).not.toMatchObject(menu);
-    expect(await flow.message("Cancel my last appointment")).toMatchObject({ state: "WAITING_FOR_EMAIL" });
-    expect(await flow.message(adminEmail)).toMatchObject({ state: "WAITING_FOR_CODE" });
-    expect((await flow.message("0000"))?.reply.body).toContain("Cancel your appointment");
-    expect((await flow.message("Keep appointment"))?.reply).toMatchObject({
-      ...menu, body: "Cancellation stopped. I didn’t cancel your appointment.",
+    const menuWithCancel = { type: "buttons", buttons: expect.arrayContaining([cancelButton]) };
+
+    // Brand-new sender with no bookings sees no cancel button and gets clear feedback when asking to cancel.
+    expect((await flow.message("Hi"))?.reply).not.toMatchObject(menuWithCancel);
+    expect(await flow.message("I want to cancel my appointment.")).toMatchObject({
+      state: "MAIN_MENU",
+      reply: { type: "buttons", body: "You don’t have any upcoming appointments to cancel." },
     });
-    expect((await flow.message("Hi"))?.reply).toMatchObject(menu);
+
+    // Book directly in WhatsApp -> cancel option appears immediately without email verification.
+    await chooseWhatsAppSlot(flow.message, "Cancel Menu Patient");
+    await flow.message("confirm_no_updates");
+
+    expect((await flow.message("Hi"))?.reply).toMatchObject(menuWithCancel);
+    expect((await flow.message("Cancel my last appointment"))?.reply.body).toContain("Cancel your appointment");
+    expect((await flow.message("Keep appointment"))?.reply).toMatchObject({
+      ...menuWithCancel, body: "Cancellation stopped. I didn’t cancel your appointment.",
+    });
     expect((await flow.message(cancelButton.id))?.state).toBe("CONFIRMING_CANCELLATION");
     expect((await flow.message("K**eep appointment**"))?.reply).toMatchObject({
-      ...menu, body: "Cancellation stopped. I didn’t cancel your appointment.",
+      ...menuWithCancel, body: "Cancellation stopped. I didn’t cancel your appointment.",
     });
     expect((await flow.message("Keep appointment"))?.reply.body).toContain("no cancellation in progress");
-    const [saved] = await ctx.database.db.select().from(appointments).where(eq(appointments.id, appointment.id));
+    const [saved] = await ctx.database.db.select().from(appointments);
     expect(saved.status).toBe("confirmed");
-
-    const empty = whatsappConversation("+919899999972");
-    expect((await empty.message("I want to cancel my appointment."))?.state).toBe("WAITING_FOR_EMAIL");
-    await empty.message(`empty-${randomUUID()}@example.test`);
-    expect(await empty.message("0000")).toMatchObject({ state: "MAIN_MENU", reply: {
-      type: "buttons", body: "You don’t have any upcoming appointments to cancel.",
-    } });
-    expect((await empty.message("Hi"))?.reply).not.toMatchObject(menu);
   });
 
-  it("reuses a linked identity, limits the choices to owned future appointments, and safely retries a failed reply", async () => {
+  it("reuses phone identity across expiry, limits choices to owned future appointments, and safely retries a failed reply", async () => {
     const phone = "+919899999973";
     let instant = new Date(ctx.now);
     const flow = whatsappConversation(phone, () => instant);
+    await bindPhoneToPatient(phone, ctx.patientId);
     const first = await ctx.service.bookPatient(ctx.credentials.patient, input());
     const second = await ctx.service.bookPatient(ctx.credentials.patient, input("2026-11-11T09:00:00Z"));
     const other = await ctx.service.bookPatient(ctx.credentials.other, input("2026-11-11T09:20:00Z"));
-    await flow.message("Cancel my last appointment");
-    await flow.message(adminEmail);
-    expect((await flow.message("0000"))?.state).toBe("SELECTING_CANCELLATION");
+
+    expect((await flow.message("Cancel my last appointment"))?.state).toBe("SELECTING_CANCELLATION");
     instant = new Date(instant.getTime() + 31 * 60_000);
-    await flow.message("Cancel my last appointment");
-    const choices = await flow.message(adminEmail);
+    const choices = await flow.message("Cancel my last appointment");
     const expectedIds = [first, second].map(({ id }) => `C:SELECT:${id}`);
     expect(choices?.state).toBe("SELECTING_CANCELLATION");
     expect(choices?.reply.type === "list" && choices.reply.rows.map(({ id }) => id)).toEqual(expectedIds);
@@ -270,8 +286,9 @@ describe("WhatsApp conversational booking", () => {
     await expect(flow.message(active, inboundId)).rejects.toThrow("WHATSAPP_REPLY_FAILED");
     expect(await flow.message(active, inboundId)).toBeNull();
     expect(flow.send).toHaveBeenLastCalledWith(phone, expect.objectContaining({ body: "Your appointment has been cancelled." }));
-    const visits = await ctx.database.db.select({ id: appointments.id, status: appointments.status,
-      reservationId: appointments.reservationId }).from(appointments);
+    const visits = await ctx.database.db.select({
+      id: appointments.id, status: appointments.status, reservationId: appointments.reservationId,
+    }).from(appointments);
     expect(visits).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: first.id, status: "confirmed" }),
       expect.objectContaining({ id: second.id, status: "cancelled", reservationId: null }),
@@ -283,19 +300,19 @@ describe("WhatsApp conversational booking", () => {
   });
 
   it("rechecks stale identity and eligibility before cancelling in WhatsApp", async () => {
-    const flow = whatsappConversation("+919899999974");
+    const phone = "+919899999974";
+    const flow = whatsappConversation(phone);
+    await bindPhoneToPatient(phone, ctx.patientId);
     const appointment = await ctx.service.bookPatient(ctx.credentials.patient, input());
     ctx.now = new Date(new Date(appointment.startsAt).getTime() - 60_000);
-    await flow.message("cancel my appointment");
-    await flow.message(adminEmail);
-    const selected = await flow.message("0000");
+    const selected = await flow.message("cancel my appointment");
     const confirm = selected?.reply.type === "buttons" ? selected.reply.buttons[1].id : "";
-    await ctx.database.db.delete(whatsappPatientLinks).where(eq(whatsappPatientLinks.patientUserId, ctx.patientId));
-    expect((await flow.message(confirm))?.state).toBe("WAITING_FOR_EMAIL");
+    await ctx.database.db.delete(patientWhatsappIdentities).where(eq(patientWhatsappIdentities.patientUserId, ctx.patientId));
+    expect((await flow.message(confirm))?.state).toBe("MAIN_MENU");
     expect((await ctx.database.db.select().from(appointments).where(eq(appointments.id, appointment.id)))[0].status).toBe("confirmed");
 
-    await flow.message(adminEmail);
-    const second = await flow.message("0000");
+    await bindPhoneToPatient(phone, ctx.patientId);
+    const second = await flow.message("cancel my appointment");
     const confirmAgain = second?.reply.type === "buttons" ? second.reply.buttons[1].id : "";
     ctx.now = new Date(appointment.startsAt);
     expect((await flow.message(confirmAgain))?.reply.body).toContain("can no longer be cancelled");
@@ -303,11 +320,11 @@ describe("WhatsApp conversational booking", () => {
   });
 
   it("serializes simultaneous cancellations from WhatsApp and the website", async () => {
-    const flow = whatsappConversation("+919899999975");
+    const phone = "+919899999975";
+    const flow = whatsappConversation(phone);
+    await bindPhoneToPatient(phone, ctx.patientId);
     const appointment = await ctx.service.bookPatient(ctx.credentials.patient, input());
-    await flow.message("cancel my appointment");
-    await flow.message(adminEmail);
-    const selected = await flow.message("0000");
+    const selected = await flow.message("cancel my appointment");
     const confirm = selected?.reply.type === "buttons" ? selected.reply.buttons[1].id : "";
     const [chat, web] = await Promise.all([
       flow.message(confirm),
@@ -319,7 +336,13 @@ describe("WhatsApp conversational booking", () => {
   });
 
   it("queues one post-commit cancellation notice only for an opted-in verified WhatsApp number", async () => {
-    const waBooking = createBookingService(ctx.database.db, { ...ctx.identity.access, requirePatientAccess: createPatientBookingAccess(ctx.identity.patient) }, ctx.protection, ctx.clock, whatsappBookingEvents);
+    const waBooking = createBookingService(
+      ctx.database.db,
+      { ...ctx.identity.access, requirePatientAccess: createPatientBookingAccess(ctx.identity.patient) },
+      ctx.protection,
+      ctx.clock,
+      whatsappBookingEvents,
+    );
     const principal = await ctx.identity.patientAccess.requirePatientAccess(ctx.credentials.patient);
     const receipt = await waBooking.bookForWhatsApp(principal, { requestId: randomUUID(), startsAt: `${date}T09:00:00Z`, name: "Synthetic WhatsApp Patient", phone: "+919876543210", whatsappConsent: true });
     const cancel = createPatientCancellationService(ctx.database.db, ctx.identity.patientAccess, ctx.clock, whatsappCancellationEvents);
@@ -355,7 +378,13 @@ describe("WhatsApp conversational booking", () => {
 
   it("stores an empty same-day slot list when a staff cancellation blocks the only slot", async () => {
     await ctx.schedule.saveOverride(ctx.credentials.admin, { date, mode: "custom", intervals: [{ start: "09:00", end: "09:20" }] });
-    const waBooking = createBookingService(ctx.database.db, { ...ctx.identity.access, requirePatientAccess: createPatientBookingAccess(ctx.identity.patient) }, ctx.protection, ctx.clock, whatsappBookingEvents);
+    const waBooking = createBookingService(
+      ctx.database.db,
+      { ...ctx.identity.access, requirePatientAccess: createPatientBookingAccess(ctx.identity.patient) },
+      ctx.protection,
+      ctx.clock,
+      whatsappBookingEvents,
+    );
     const principal = await ctx.identity.patientAccess.requirePatientAccess(ctx.credentials.patient);
     const receipt = await waBooking.bookForWhatsApp(principal, { requestId: randomUUID(), startsAt: `${date}T09:00:00Z`, name: "Synthetic WhatsApp Patient", phone: "+919876543210", whatsappConsent: true });
     const doctor = createDoctorAppointmentsService(ctx.database.db, ctx.identity.access, () => ctx.protection, ctx.clock, whatsappCancellationEvents);
@@ -372,7 +401,7 @@ describe("WhatsApp conversational booking", () => {
   });
 
   it("handles unrecognized text before, during and after booking while preserving progress and explicit exits", async () => {
-    const phone = "+919876543250", email = "unrecognized-flow@example.test";
+    const phone = "+919876543250";
     const chat = whatsappConversation(phone);
 
     // Before booking: unrecognized text offers booking menu and support.
@@ -386,11 +415,9 @@ describe("WhatsApp conversational booking", () => {
       },
     });
 
-    // Free-text name and email still work normally.
+    // Free-text name advances directly to SELECTING_DATE.
     await chat.message("book");
-    expect((await chat.message("Asha Patel"))?.state).toBe("WAITING_FOR_EMAIL");
-    await chat.message(email);
-    const dates = await chat.message("0000");
+    const dates = await chat.message("Asha Patel");
     expect(dates?.state).toBe("SELECTING_DATE");
 
     // Unrecognized text at SELECTING_DATE re-prompts and preserves state.
@@ -443,7 +470,7 @@ describe("WhatsApp conversational booking", () => {
   });
 
   it("returns a short fallback for unsupported media, deduplicates retries, and preserves one booking after a failed confirmation reply", async () => {
-    const phone = "+919876543251", email = "media-retry@example.test";
+    const phone = "+919876543251";
     const waBooking = createBookingService(
       ctx.database.db,
       { ...ctx.identity.access, requirePatientAccess: createPatientBookingAccess(ctx.identity.patient) },
@@ -472,13 +499,14 @@ describe("WhatsApp conversational booking", () => {
 
     await flow.process(phone, randomUUID(), "Hi");
     await flow.process(phone, randomUUID(), "book");
-    await flow.process(phone, randomUUID(), "Media Patient");
+    const dates = await flow.process(phone, randomUUID(), "Media Patient");
+    expect(dates?.state).toBe("SELECTING_DATE");
 
-    // Unsupported image/audio preserves WAITING_FOR_EMAIL and name; duplicate webhook retry does not advance state.
+    // Unsupported image/audio preserves SELECTING_DATE and name; duplicate webhook retry does not advance state.
     const mediaId = randomUUID();
     const mediaReply = await flow.process(phone, mediaId, "", { unsupported: true });
     expect(mediaReply).toMatchObject({
-      state: "WAITING_FOR_EMAIL",
+      state: "SELECTING_DATE",
       reply: { type: "text", body: expect.stringContaining("only read text messages and menu selections") },
     });
     expect(mediaReply?.data.name).toBe("Media Patient");
@@ -486,9 +514,7 @@ describe("WhatsApp conversational booking", () => {
     expect(await flow.process(phone, mediaId, "", { unsupported: true })).toBeNull();
     expect(send).toHaveBeenCalledTimes(sendsBeforeRetry + 1);
 
-    // Continue cleanly with email, OTP, date, slot.
-    await flow.process(phone, randomUUID(), email);
-    const dates = await flow.process(phone, randomUUID(), "0000");
+    // Continue cleanly with date and slot.
     const dateRow = dates?.reply.type === "list" ? dates.reply.rows.find((row) => /^D:\d/.test(row.id)) : undefined;
     const times = await flow.process(phone, randomUUID(), dateRow!.id);
     const slotRow = times?.reply.type === "list" ? times.reply.rows.find((row) => row.id.startsWith("S:")) : undefined;
@@ -507,7 +533,7 @@ describe("WhatsApp conversational booking", () => {
   });
 
   it("enforces explicit confirmation, handles ambiguous dates and partial slots, and rejects stale buttons", async () => {
-    const phone = "+919876543260", email = "guardrails-flow@example.test";
+    const phone = "+919876543260";
     const chat = whatsappConversation(phone);
 
     // Stale interactive IDs at MAIN_MENU never create or cancel appointments.
@@ -517,9 +543,7 @@ describe("WhatsApp conversational booking", () => {
     await chat.message("book");
     // Stale button at WAITING_FOR_NAME does not advance state.
     expect((await chat.message("D:2026-11-11"))?.state).toBe("WAITING_FOR_NAME");
-    await chat.message("Guardrail Patient");
-    await chat.message(email);
-    expect((await chat.message("0000"))?.state).toBe("SELECTING_DATE");
+    expect((await chat.message("Guardrail Patient"))?.state).toBe("SELECTING_DATE");
 
     // Stale confirmation button at SELECTING_DATE cannot skip to booking.
     const staleAtDate = await chat.message("confirm_updates");
@@ -573,18 +597,16 @@ describe("WhatsApp conversational booking", () => {
     const phone = "+919876543261";
     const chat = whatsappConversation(phone);
 
-    // No upcoming appointment to cancel: replies clearly without throwing.
-    await chat.message("cancel my appointment");
-    await chat.message(adminEmail);
-    const none = await chat.message("0000");
+    // No upcoming appointment to cancel: replies clearly without throwing or prompting for email.
+    const none = await chat.message("cancel my appointment");
     expect(none?.state).toBe("MAIN_MENU");
     expect(none?.reply.body).toContain("don’t have any upcoming appointments to cancel");
 
-    // Create first appointment via patient service on 2026-11-10 at 09:00Z, then try booking a 2nd slot on the same date via WhatsApp -> PATIENT_DAILY_LIMIT.
+    // Bind phone to patient and book first appointment on 2026-11-10 at 09:00Z -> 2nd slot same day hits PATIENT_DAILY_LIMIT.
+    await bindPhoneToPatient(phone, ctx.patientId);
     const first = await ctx.service.bookPatient(ctx.credentials.patient, input(`${date}T09:00:00Z`));
     await chat.message("book");
     await chat.message("Daily Limit Patient");
-    await chat.message(adminEmail);
     const sameDayTimes = await chat.message(`D:${date}`);
     const nextSlot = sameDayTimes?.reply.type === "list" ? sameDayTimes.reply.rows.find((row) => row.id.startsWith("S:")) : undefined;
     expect(nextSlot).toBeDefined();
@@ -596,8 +618,7 @@ describe("WhatsApp conversational booking", () => {
 
     // Move clock to < 2 hours before first appointment (07:30Z for 09:00Z) and cancel in WhatsApp -> warns about late cancellation and records it.
     ctx.now = new Date(`${date}T07:30:00Z`);
-    await chat.message("cancel my appointment");
-    const latePrompt = await chat.message(adminEmail);
+    const latePrompt = await chat.message("cancel my appointment");
     expect(latePrompt?.state).toBe("CONFIRMING_CANCELLATION");
     expect(latePrompt?.reply.body).toContain("within 2 hours");
     expect(latePrompt?.reply.body).toContain("late cancellation");
@@ -623,7 +644,6 @@ describe("WhatsApp conversational booking", () => {
     // Attempting to book during the 3-hour cooldown explains the cooldown + clinic contact instead of claiming the slot is unavailable.
     await chat.message("book");
     await chat.message("Cooldown Patient");
-    await chat.message(adminEmail);
     const laterTimes = await chat.message("D:2026-11-12");
     const laterSlot = laterTimes?.reply.type === "list" ? laterTimes.reply.rows.find((row) => row.id.startsWith("S:")) : undefined;
     expect(laterSlot).toBeDefined();
@@ -637,7 +657,7 @@ describe("WhatsApp conversational booking", () => {
 
   it("escalates calmly to clinic front-desk handoff after repeated ambiguous replies without mutating slots", async () => {
     await ctx.clinic.save(ctx.credentials.admin, { ...configuration(), phone: "+1-555-0100", email: "desk@clinic.example" });
-    const phone = "+919876543262", email = "handoff-flow@example.test";
+    const phone = "+919876543262";
     const chat = whatsappConversation(phone);
 
     // 1st unrecognized message preserves #53 menu fallback; 2nd escalates to calm front-desk handoff.
@@ -651,9 +671,7 @@ describe("WhatsApp conversational booking", () => {
 
     // Repeated ambiguous replies at CONFIRMING_BOOKING escalate to handoff without booking the slot.
     await chat.message("book");
-    await chat.message("Handoff Patient");
-    await chat.message(email);
-    const dates = await chat.message("0000");
+    const dates = await chat.message("Handoff Patient");
     const dateRow = dates?.reply.type === "list" ? dates.reply.rows.find((row) => /^D:\d/.test(row.id)) : undefined;
     const times = await chat.message(dateRow!.id);
     const slotRow = times?.reply.type === "list" ? times.reply.rows.find((row) => row.id.startsWith("S:")) : undefined;

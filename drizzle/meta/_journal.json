@@ -176,6 +176,13 @@
       "when": 1797865000000,
       "tag": "0024_visit_types",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797960000000,
+      "tag": "0025_whatsapp_phone_auth",
+      "breakpoints": true
     }
   ]
 }

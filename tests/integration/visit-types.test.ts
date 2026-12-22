@@ -314,13 +314,11 @@ describe("multiple visit types and configurable durations", () => {
     const phone = "+919876543210";
     await flow.process(phone, "wa-1", "hi");
     await flow.process(phone, "wa-2", "book");
-    await flow.process(phone, "wa-3", "Asha Rao");
-    await flow.process(phone, "wa-4", "asha.vt@example.test");
-    const afterCode = await flow.process(phone, "wa-5", "0000");
+    const afterName = await flow.process(phone, "wa-3", "Asha Rao");
 
-    // With 2 active visit types, chat enters SELECTING_VISIT_TYPE and sends an interactive list.
-    expect(afterCode?.state).toBe("SELECTING_VISIT_TYPE");
-    expect(afterCode?.reply).toMatchObject({
+    // With 2 active visit types, phone-first WhatsApp chat enters SELECTING_VISIT_TYPE immediately after Name (no email OTP).
+    expect(afterName?.state).toBe("SELECTING_VISIT_TYPE");
+    expect(afterName?.reply).toMatchObject({
       type: "list",
       rows: [
         { id: `VT:${consult.id}`, title: "New Consultation", description: "30 min · ₹500" },

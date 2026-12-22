@@ -73,7 +73,7 @@ export default async function setup() {
       NEXT_TELEMETRY_DISABLED: "1",
       // Never inherit live provider, SMTP, preview, or demo settings from the host environment.
       EMAIL_DELIVERY_ON: "false", EMAIL_DELIEVERY_ON: "false", PREVIEW_EMAIL_OVERRIDE: "", RESEND_API_KEY: "", EMAIL_FROM: "", SMTP_HOST: "",
-      WHATSAPP_ENABLED: "false", WHATSAPP_CONVERSATION_ENABLED: "false",
+      WHATSAPP_ENABLED: "false", WHATSAPP_CONVERSATION_ENABLED: "false", WHATSAPP_PUBLIC_NUMBER: "",
       WHATSAPP_ACCESS_TOKEN: "", WHATSAPP_APP_SECRET: "", WHATSAPP_VERIFY_TOKEN: "",
       WHATSAPP_TEST_PHONE_NUMBER_ID: "", WHATSAPP_TEST_RECIPIENT: "", WHATSAPP_PHONE_NUMBER_ID: "",
       LOCAL_AUTH_EMAIL_PREVIEW: "false", PATIENT_DEMO_MODE: "false", VERCEL_ENV: "",

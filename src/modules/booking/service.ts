@@ -12,7 +12,7 @@ import { readActiveVisitTypes } from "@/modules/clinic/visit-types";
 import type { ClinicPrincipal } from "@/modules/identity/access";
 import { clinicDate, dayBounds, generateSlots } from "@/modules/scheduling/engine";
 import type { ContactProtection } from "./contact-protection";
-import { verifiedPatientEmail } from "./access";
+import { verifiedPatientIdentity, type VerifiedPatientIdentity } from "./access";
 import { cancellationCooldownUntil } from "./cancellation-policy";
 import { BookingError, clinicBookingSchema, patientBookingSchema, type BookingActor, type BookingReceipt, type PatientContact, type WhatsAppBookingPrincipal } from "./models";
 
@@ -24,7 +24,7 @@ type BookingAccess = {
 type BookingInput = { requestId: string; startsAt: string; visitTypeId?: string; name: string; phone: string; email?: string; whatsappConsent?: boolean };
 const RETRY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
-async function assertActorActive(tx: Transaction, actor: BookingActor): Promise<string | undefined> {
+async function assertActorActive(tx: Transaction, actor: BookingActor): Promise<VerifiedPatientIdentity | undefined> {
   // Verify again after acquiring the schedule lock: queued requests may outlive a session
   // or staff deactivation. Use the database clock, not a client-supplied role or timestamp.
   if (actor.kind === "staff") {
@@ -35,9 +35,9 @@ async function assertActorActive(tx: Transaction, actor: BookingActor): Promise<
     if (!current || !["admin", "staff"].includes(current.role)) throw new BookingError(403, "ACCESS_DENIED", "Clinic booking access is not permitted.");
     return;
   }
-  const email = await verifiedPatientEmail(tx, actor);
-  if (!email) throw new BookingError(401, "SIGN_IN_REQUIRED", "Sign in with a verified email to book an appointment.");
-  return email;
+  const verified = await verifiedPatientIdentity(tx, actor);
+  if (!verified) throw new BookingError(401, "SIGN_IN_REQUIRED", "Sign in to book an appointment.");
+  return verified;
 }
 
 function isOverlapError(error: unknown) {
@@ -57,8 +57,9 @@ export function createBookingService(db: ApplicationDatabase, access: BookingAcc
       return await db.transaction(async (tx) => {
         const [doctor] = await tx.select({ id: doctorProfile.id }).from(doctorProfile).where(eq(doctorProfile.id, 1)).for("update");
         if (!doctor) throw new BookingError(409, "CLINIC_NOT_READY", "Clinic settings must be saved before booking.");
-        const verifiedEmail = await assertActorActive(tx, actor), now = clock();
-        const contact: PatientContact = { name: input.name, phone: input.phone, email: verifiedEmail ?? input.email! };
+        const verified = await assertActorActive(tx, actor), now = clock();
+        const resolvedEmail = actor.kind === "staff" ? input.email : verified?.email ?? undefined;
+        const contact: PatientContact = { name: input.name, phone: input.phone, ...(resolvedEmail ? { email: resolvedEmail } : {}) };
         const whatsappConsent = actor.kind === "patient" && input.whatsappConsent === true;
         // Preserve fingerprints of pre-integration requests when optional fields are absent.
         const fingerprint = protection.fingerprint(JSON.stringify({
@@ -118,18 +119,20 @@ export function createBookingService(db: ApplicationDatabase, access: BookingAcc
           durationMinutes, bufferBeforeMinutes: config.bufferBeforeMinutes, bufferAfterMinutes: config.bufferAfterMinutes,
           ...(selectedVisitType ? { visitTypeId: selectedVisitType.id, visitTypeName: selectedVisitType.name } : {}),
         };
+        const webVerifiedWhatsAppNumber = actor.kind === "patient" && actor.channel !== "whatsapp" && Boolean(verified?.whatsappSenderHash)
+          && protection.whatsappSenderHash(input.phone) === verified!.whatsappSenderHash;
         const [reservation] = await tx.insert(reservations).values({ doctorId: 1, kind: "appointment", startsAt: new Date(slot.occupiedStart), endsAt: new Date(slot.occupiedEnd) }).returning({ id: reservations.id });
         await tx.insert(appointments).values({ id, doctorId: 1, reservationId: reservation.id,
           visitTypeId: selectedVisitType?.id ?? null, visitTypeName: selectedVisitType?.name ?? null,
           patientUserId: actor.kind === "patient" ? actor.userId : null, createdByStaffId: actor.kind === "staff" ? actor.userId : null,
           source: actor.kind === "patient" ? "patient" : "clinic", contactCiphertext: protection.encrypt(id, contact),
-          whatsappNumberVerified: actor.channel === "whatsapp",
+          whatsappNumberVerified: actor.channel === "whatsapp" || webVerifiedWhatsAppNumber,
           startsAt: new Date(slot.startsAt), endsAt: new Date(slot.endsAt), timezone: config.timezone,
           durationMinutes, bufferBeforeMinutes: config.bufferBeforeMinutes, bufferAfterMinutes: config.bufferAfterMinutes, createdAt: now });
         await tx.insert(bookingAudit).values({ appointmentId: id, actorKind: actor.kind, actorId: actor.userId, createdAt: now });
         await tx.insert(bookingRequests).values({ actorKind: actor.kind, actorId: actor.userId, requestId: input.requestId,
           fingerprint, appointmentId: id, receipt, createdAt: now, expiresAt: new Date(now.getTime() + RETRY_WINDOW_MS) });
-        await events.created?.(tx, { appointmentId: id, whatsappConsent, at: now, actorKind: actor.kind, channel: actor.channel ?? "web", receipt, clinic: config });
+        await events.created?.(tx, { appointmentId: id, whatsappConsent, hasEmail: Boolean(contact.email), at: now, actorKind: actor.kind, channel: actor.channel ?? "web", receipt, clinic: config });
         return receipt;
       }, { isolationLevel: "read committed" });
     } catch (error) {

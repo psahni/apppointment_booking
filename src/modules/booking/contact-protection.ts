@@ -9,6 +9,7 @@ export function createContactProtection(encodedKey: string | undefined) {
   const root = Buffer.from(encodedKey, "base64");
   const key = Buffer.from(hkdfSync("sha256", root, "nuvortiq-booking-v1", "contacts", 32));
   const fingerprintKey = Buffer.from(hkdfSync("sha256", root, "nuvortiq-booking-v1", "request-fingerprint", 32));
+  const whatsappIndexKey = Buffer.from(hkdfSync("sha256", root, "nuvortiq-booking-v1", "whatsapp-sender-index", 32));
   return {
     encrypt(id: string, contact: PatientContact) {
       const iv = randomBytes(12), cipher = createCipheriv("aes-256-gcm", key, iv);
@@ -28,6 +29,7 @@ export function createContactProtection(encodedKey: string | undefined) {
       } catch { throw new Error("Unable to read protected appointment contacts."); }
     },
     fingerprint(payload: string) { return createHmac("sha256", fingerprintKey).update(payload).digest("hex"); },
+    whatsappSenderHash(phone: string) { return createHmac("sha256", whatsappIndexKey).update(phone).digest("hex"); },
   };
 }
 export type ContactProtection = ReturnType<typeof createContactProtection>;

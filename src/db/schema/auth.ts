@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { boolean, check, integer, pgSchema, pgTable, text, timestamp, uniqueIndex, type PgSchema } from "drizzle-orm/pg-core";
+import { boolean, check, index, integer, pgSchema, pgTable, text, timestamp, uniqueIndex, uuid, type PgSchema } from "drizzle-orm/pg-core";
 
 export const patientAuthSchema = pgSchema("patient_auth");
 export const staffAuthSchema = pgSchema("staff_auth");
@@ -81,4 +81,30 @@ export const staffAccess = pgTable("staff_access", {
   check("staff_access_pin_owner", sql`(${table.role} = 'admin' and ${table.adminPinHash} is not null) or (${table.role} = 'staff' and ${table.adminPinHash} is null)`),
   check("staff_access_pin_attempts", sql`${table.failedPinAttempts} >= 0`),
   uniqueIndex("staff_access_one_admin").on(table.role).where(sql`${table.role} = 'admin'`),
+]);
+
+// Verified WhatsApp phone identity bound to a patient account (no plaintext phone stored).
+export const patientWhatsappIdentities = pgTable("patient_whatsapp_identities", {
+  patientUserId: text("patient_user_id").primaryKey().references(() => patientUser.id, { onDelete: "cascade" }),
+  senderHash: text("sender_hash").notNull().unique(),
+  phoneCiphertext: text("phone_ciphertext").notNull(),
+  verifiedAt: timestamp("verified_at", { withTimezone: true }).notNull(),
+});
+
+// Single-use inbound "Sign in with WhatsApp" challenge bridging browser poll and signed Meta webhook.
+export const whatsappLoginChallenges = pgTable("whatsapp_login_challenges", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  codeHash: text("code_hash").notNull().unique(),
+  browserTokenHash: text("browser_token_hash").notNull().unique(),
+  status: text("status").$type<"pending" | "verified" | "consumed">().notNull().default("pending"),
+  patientUserId: text("patient_user_id").references(() => patientUser.id, { onDelete: "cascade" }),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  verifiedAt: timestamp("verified_at", { withTimezone: true }),
+  consumedAt: timestamp("consumed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("whatsapp_login_challenges_expires_at_idx").on(table.expiresAt),
+  check("whatsapp_login_challenge_status", sql`${table.status} in ('pending', 'verified', 'consumed')`),
+  check("whatsapp_login_challenge_state_consistency", sql`(${table.status} = 'pending' and ${table.patientUserId} is null and ${table.verifiedAt} is null and ${table.consumedAt} is null) or (${table.status} = 'verified' and ${table.patientUserId} is not null and ${table.verifiedAt} is not null and ${table.consumedAt} is null) or (${table.status} = 'consumed' and ${table.patientUserId} is not null and ${table.verifiedAt} is not null and ${table.consumedAt} is not null)`),
+  check("whatsapp_login_challenge_expiry", sql`${table.expiresAt} > ${table.createdAt}`),
 ]);

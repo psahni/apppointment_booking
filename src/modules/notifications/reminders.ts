@@ -95,6 +95,7 @@ export async function enqueueRemindersForBooking(
     startsAt: Date;
     at: Date;
     whatsappConsent: boolean;
+    hasEmail?: boolean;
     source?: Record<string, string | undefined>;
   },
 ) {
@@ -104,7 +105,7 @@ export async function enqueueRemindersForBooking(
   if (!schedule.length) return;
 
   const channels: NotificationChannel[] = [];
-  if (appointmentEmailQueueEnabled(source)) channels.push("email");
+  if (input.hasEmail !== false && appointmentEmailQueueEnabled(source)) channels.push("email");
   if (input.whatsappConsent && whatsappRemindersQueueEnabled(source)) channels.push("whatsapp");
   if (!channels.length) return;
 
@@ -126,6 +127,7 @@ export async function rescheduleRemindersForAppointment(
     appointmentId: string;
     startsAt: Date;
     at: Date;
+    hasEmail?: boolean;
     source?: Record<string, string | undefined>;
   },
 ) {
@@ -144,7 +146,7 @@ export async function rescheduleRemindersForAppointment(
     .where(eq(whatsappConsents.appointmentId, input.appointmentId));
 
   const eligibleChannels: Record<NotificationChannel, boolean> = {
-    email: appointmentEmailQueueEnabled(source),
+    email: input.hasEmail !== false && appointmentEmailQueueEnabled(source),
     whatsapp: Boolean(consent?.consented && !consent.withdrawn) && whatsappRemindersQueueEnabled(source),
   };
 

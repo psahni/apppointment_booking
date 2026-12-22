@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
-import { clinicBookingSchema, contactSchema, type BookingReceipt } from "@/modules/booking/models";
+import { clinicBookingSchema, clinicContactSchema, type BookingReceipt } from "@/modules/booking/models";
 import { formatVisitTypeMeta } from "@/modules/clinic/visit-types-model";
 import type { AvailableTimes } from "@/modules/scheduling/slots";
 import type { SlotChoice } from "@/modules/scheduling/engine";
@@ -47,7 +47,7 @@ export function ClinicBookingForm({ initial }: { initial: AvailableTimes }) {
   }
   function review(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (locked || !selected) return;
-    const result = contactSchema.safeParse({ name, email, phone });
+    const result = clinicContactSchema.safeParse({ name, email, phone });
     if (!result.success) { setError("Enter the patient’s name, a valid email and a phone number with 7–15 digits."); return; }
     setName(result.data.name); setEmail(result.data.email); setPhone(result.data.phone);
     setError(""); setReviewing(true);
