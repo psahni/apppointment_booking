@@ -93,7 +93,7 @@ export function createIdentity({ db, baseURL, patientSecret, staffSecret, mailer
       whatsappLoginPlugin(db, {
         baseURL,
         bookingDataKey,
-        publicNumber: patientDemoMode ? null : whatsappPublicNumber,
+        publicNumber: whatsappPublicNumber,
         clock,
       }),
     ],

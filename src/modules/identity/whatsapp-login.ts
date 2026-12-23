@@ -34,8 +34,7 @@ export function parseWhatsAppLoginCode(incoming: string): string | null {
 
 export function readWhatsAppPublicNumber(source: Record<string, string | undefined> = process.env): string | null {
   if (source.WHATSAPP_CONVERSATION_ENABLED !== "true") return null;
-  if (source.PATIENT_DEMO_MODE === "true") return null;
-  const candidate = source.WHATSAPP_PUBLIC_NUMBER?.trim();
+  const candidate = source.WHATSAPP_PUBLIC_NUMBER?.trim().replace(/[\s()-]+/g, "");
   if (!candidate || !E164_PHONE_REGEX.test(candidate)) return null;
   return candidate;
 }

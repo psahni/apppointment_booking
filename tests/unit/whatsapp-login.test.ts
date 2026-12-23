@@ -22,10 +22,10 @@ describe("WhatsApp phone-first login helpers (#84)", () => {
     expect(parseWhatsAppLoginCode("Hi there")).toBeNull();
   });
 
-  it("gates web Sign in with WhatsApp on WHATSAPP_CONVERSATION_ENABLED, valid E.164 WHATSAPP_PUBLIC_NUMBER, and non-demo mode", () => {
+  it("gates web Sign in with WhatsApp on WHATSAPP_CONVERSATION_ENABLED and normalizes E.164 WHATSAPP_PUBLIC_NUMBER", () => {
     expect(readWhatsAppPublicNumber({ WHATSAPP_CONVERSATION_ENABLED: "false", WHATSAPP_PUBLIC_NUMBER: "+919876543210" })).toBeNull();
     expect(readWhatsAppPublicNumber({ WHATSAPP_CONVERSATION_ENABLED: "true", WHATSAPP_PUBLIC_NUMBER: "919876543210" })).toBeNull();
-    expect(readWhatsAppPublicNumber({ WHATSAPP_CONVERSATION_ENABLED: "true", WHATSAPP_PUBLIC_NUMBER: "+919876543210", PATIENT_DEMO_MODE: "true" })).toBeNull();
+    expect(readWhatsAppPublicNumber({ WHATSAPP_CONVERSATION_ENABLED: "true", WHATSAPP_PUBLIC_NUMBER: "+1 555-123-4567", PATIENT_DEMO_MODE: "true" })).toBe("+15551234567");
     expect(readWhatsAppPublicNumber({ WHATSAPP_CONVERSATION_ENABLED: "true", WHATSAPP_PUBLIC_NUMBER: "+919876543210" })).toBe("+919876543210");
     expect(whatsappWebLoginAvailable({ WHATSAPP_CONVERSATION_ENABLED: "true", WHATSAPP_PUBLIC_NUMBER: "+919876543210" })).toBe(true);
     expect(whatsappWebLoginAvailable({ WHATSAPP_CONVERSATION_ENABLED: "true" })).toBe(false);
