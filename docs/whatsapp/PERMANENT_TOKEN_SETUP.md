@@ -51,7 +51,7 @@ To keep WhatsApp working persistently in **Vercel Preview** (and local developme
 
 ## Step 5: Verify the Token
 
-- **Read-only Graph API check** (local, does not send a message or print the token): run section 1 of `tests/scenarios/local_testing_whatsapp.md` and confirm `Token is VALID` (HTTP 200).
+- **Read-only Graph API check** (local, does not send a message or print the token): run section 1 of `tests/scenarios/3-diagnostics/system-whatsapp-token-and-webhook.md` and confirm `Token is VALID` (HTTP 200).
 - **Live Preview check:** Send `Hi` from your verified test recipient to Meta's test sender. Confirm you receive the **"Welcome to Nuvortiq Clinic"** menu and that any expired-token warning banner on `/admin/workspace` and `/admin/appointments` clears.
 
 ---

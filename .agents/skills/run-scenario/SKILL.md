@@ -10,11 +10,11 @@ Use this skill whenever the user invokes `/run-scenario <name>`, `run-scenario <
 ## Procedure
 
 1. **Resolve the scenario:**
-   - If the user passed `list` or no scenario name, read `tests/scenarios/README.md` (and check for any unlisted `*.md` scenario files in `tests/scenarios/`, excluding `README.md`) and present the scenarios grouped by environment (Local, Vercel Preview, Manual Diagnostics) in recommended execution order, then stop.
-   - Otherwise, match `<name>` against `tests/scenarios/<name>.md` (case-insensitive, allowing `-` or `_`, excluding `README.md`). If no match is found, list the grouped scenarios and ask which one to run.
+   - If the user passed `list` or no scenario name, read `tests/scenarios/README.md` (and check for any unlisted `*.md` scenario files recursively under `tests/scenarios/`, excluding `README.md`) and present the scenarios grouped by folder (`1-local/`, `2-preview/`, `3-diagnostics/`) in recommended execution order, then stop.
+   - Otherwise, search recursively under `tests/scenarios/**/*.md` (excluding `README.md`) and match `<name>` case-insensitively (allowing `-` or `_`) against either the filename (with or without leading `01-` order prefix) or the scenario's `- **Name:**` metadata field (e.g., `preview-whatsapp-booking` or `01-patient-whatsapp-booking`). If no match is found, list the grouped scenarios and ask which one to run.
 
 2. **Read the scenario doc:**
-   - Read `tests/scenarios/<name>.md` to confirm target environment, preconditions, command(s), and pass criteria.
+   - Read the matched markdown file under `tests/scenarios/` to confirm target environment, preconditions, command(s), and pass criteria.
 
 3. **Execute safely:**
    - Run the scenario's documented command/script from the repository root.
