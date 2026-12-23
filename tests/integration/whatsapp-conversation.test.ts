@@ -124,8 +124,7 @@ describe("WhatsApp conversational booking", () => {
     expect(user.email).toMatch(/^wa-[a-f0-9]{32}@whatsapp\.local$/);
 
     const returning = whatsappConversation(phone);
-    expect((await returning.message("book_appointment"))?.state).toBe("WAITING_FOR_NAME");
-    const nextDates = await returning.message("Synthetic Patient");
+    const nextDates = await returning.message("book_appointment");
     expect(nextDates?.state).toBe("SELECTING_DATE");
     await chooseWhatsAppDate(returning.message, nextDates, 1);
     expect((await returning.message("confirm_no_updates"))?.state).toBe("BOOKING_COMPLETED");
@@ -605,8 +604,7 @@ describe("WhatsApp conversational booking", () => {
     // Bind phone to patient and book first appointment on 2026-11-10 at 09:00Z -> 2nd slot same day hits PATIENT_DAILY_LIMIT.
     await bindPhoneToPatient(phone, ctx.patientId);
     const first = await ctx.service.bookPatient(ctx.credentials.patient, input(`${date}T09:00:00Z`));
-    await chat.message("book");
-    await chat.message("Daily Limit Patient");
+    expect((await chat.message("book"))?.state).toBe("SELECTING_DATE");
     const sameDayTimes = await chat.message(`D:${date}`);
     const nextSlot = sameDayTimes?.reply.type === "list" ? sameDayTimes.reply.rows.find((row) => row.id.startsWith("S:")) : undefined;
     expect(nextSlot).toBeDefined();
@@ -642,8 +640,7 @@ describe("WhatsApp conversational booking", () => {
     expect((await ctx.database.db.select({ status: appointments.status }).from(appointments).where(eq(appointments.id, second.id)))[0]?.status).toBe("cancelled");
 
     // Attempting to book during the 3-hour cooldown explains the cooldown + clinic contact instead of claiming the slot is unavailable.
-    await chat.message("book");
-    await chat.message("Cooldown Patient");
+    expect((await chat.message("book"))?.state).toBe("SELECTING_DATE");
     const laterTimes = await chat.message("D:2026-11-12");
     const laterSlot = laterTimes?.reply.type === "list" ? laterTimes.reply.rows.find((row) => row.id.startsWith("S:")) : undefined;
     expect(laterSlot).toBeDefined();
