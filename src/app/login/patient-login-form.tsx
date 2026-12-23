@@ -32,7 +32,7 @@ export function PatientLoginForm({
   const codeInput = useRef<HTMLInputElement>(null);
   useEffect(() => { if (mode === "email" && step === "code" && !pending) codeInput.current?.focus(); }, [mode, step, pending]);
 
-  if (mode === "whatsapp" && whatsappLoginEnabled && !demo) {
+  if (mode === "whatsapp" && whatsappLoginEnabled) {
     return <WhatsAppLoginPanel destination={destination} onBack={() => setMode("email")} />;
   }
 
@@ -66,7 +66,7 @@ export function PatientLoginForm({
       : <><p role="status" className="break-words text-sm leading-relaxed text-muted-foreground">Enter the sign-in code for<br /><span className="font-medium text-foreground">{email}</span></p><div><label htmlFor="patient-code" className="text-sm font-medium">Code</label><input ref={codeInput} id="patient-code" name="code" type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(event) => setCode(event.target.value)} disabled={!!pending} className="ui-input" /></div></>}
     {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
     <Button type="submit" loading={!!pending} disabled={!hydrated} className="w-full">{pending === "request" ? "Requesting code…" : pending === "verify" ? "Signing in…" : step === "email" ? (demo ? "Continue" : "Send code") : "Sign in"}</Button>
-    {whatsappLoginEnabled && !demo && step === "email" && (
+    {whatsappLoginEnabled && step === "email" && (
       <div className="space-y-4">
         <div className="relative flex items-center justify-center text-xs text-muted-foreground">
           <span className="w-full border-t" />

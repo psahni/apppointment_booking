@@ -11,8 +11,8 @@ export const dynamic = "force-dynamic";
 export default async function PatientLogin({ searchParams }: { searchParams: Promise<{ next?: string | string[] }> }) {
   const destination = patientDestination((await searchParams).next);
   const demo = getMapleDemoLoginConfig();
-  const whatsappLoginEnabled = !demo && whatsappWebLoginAvailable();
-  const whatsappBookingUrl = !demo ? readWhatsAppBookingUrl() : null;
+  const whatsappLoginEnabled = whatsappWebLoginAvailable();
+  const whatsappBookingUrl = readWhatsAppBookingUrl();
   const bookingDestination = destination === "/book";
   return <main className="mx-auto flex min-h-screen max-w-6xl flex-col px-5 py-6 sm:px-8">
     <header className="flex items-center justify-between gap-4"><Brand /><Link href="/" className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-primary"><ArrowLeft aria-hidden="true" className="size-3.5" />Back to home</Link></header>
