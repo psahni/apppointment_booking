@@ -175,17 +175,24 @@ async function main() {
 
     // Send signed LOGIN <CODE> webhook -> waiting browser tab automatically detects verification and redirects to /book!
     await postSignedWebhook(server.baseUrl, `LOGIN ${loginCode}`);
-    await page.waitForURL(/\/book$/, { timeout: 15_000 });
+    await page.waitForURL((u) => u.pathname === "/book", { timeout: 15_000 });
 
     // 3. Book on /book as phone-only WhatsApp patient (no Verified email field, pre-filled verified phone).
     let bookedDate = null;
-    for (const candidate of dates) {
-      await page.goto(`${server.baseUrl}/book?date=${candidate}`, { waitUntil: "networkidle" });
-      const available = page.locator('[role="group"][aria-label="Appointment times"] button[aria-disabled="false"]').first();
-      if (await available.count()) {
-        await available.click();
-        bookedDate = candidate;
-        break;
+    await page.waitForLoadState("networkidle");
+    const initialOpen = page.locator("div[role='group'][aria-label='Appointment times'] button[aria-disabled='false']").first();
+    if (await initialOpen.isVisible().catch(() => false)) {
+      bookedDate = await page.locator("input#booking-date").inputValue();
+      await initialOpen.click();
+    } else {
+      for (const candidate of futureDates(1, 21)) {
+        await page.goto(`${server.baseUrl}/book?date=${candidate}`, { waitUntil: "networkidle" });
+        const available = page.locator("div[role='group'][aria-label='Appointment times'] button[aria-disabled='false']").first();
+        if (await available.isVisible().catch(() => false)) {
+          bookedDate = candidate;
+          await available.click();
+          break;
+        }
       }
     }
     if (!bookedDate) throw new Error("No available slots found on candidate dates.");
