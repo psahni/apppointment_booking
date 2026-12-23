@@ -87,11 +87,15 @@ export function handoffMessage(
   };
 }
 
-export function confirmationBody(visit: { id: string; startsAt: string; timezone: string; visitTypeName?: string | null; durationMinutes?: number }) {
+export function confirmationBody(
+  visit: { id: string; startsAt: string; timezone: string; visitTypeName?: string | null; durationMinutes?: number },
+  appointmentsUrl?: string,
+) {
   const visitInfo = visit.visitTypeName
     ? ` Visit type: ${visit.visitTypeName}${visit.durationMinutes ? ` (${visit.durationMinutes} min)` : ""}.`
     : "";
-  return `Your appointment is confirmed for ${shortTime(visit.startsAt, visit.timezone)} (${visit.timezone}).${visitInfo} Reference: ${visit.id.slice(0, 8)}.`;
+  const webLine = appointmentsUrl ? `\n\nYou can view or manage your appointments on our website: ${appointmentsUrl}` : "";
+  return `Your appointment is confirmed for ${shortTime(visit.startsAt, visit.timezone)} (${visit.timezone}).${visitInfo} Reference: ${visit.id.slice(0, 8)}.${webLine}`;
 }
 
 export function visitTypesMessage(

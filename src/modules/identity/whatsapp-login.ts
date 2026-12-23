@@ -49,6 +49,16 @@ export function buildWhatsAppLoginUrl(publicNumber: string, code: string): strin
   return `https://wa.me/${digits}?text=${encodeURIComponent(`LOGIN ${code}`)}`;
 }
 
+export function buildWhatsAppBookingUrl(publicNumber: string): string {
+  const digits = publicNumber.replace(/^\+/, "");
+  return `https://wa.me/${digits}?text=book`;
+}
+
+export function readWhatsAppBookingUrl(source: Record<string, string | undefined> = process.env): string | null {
+  const publicNumber = readWhatsAppPublicNumber(source);
+  return publicNumber ? buildWhatsAppBookingUrl(publicNumber) : null;
+}
+
 function generateLoginCode(): string {
   const bytes = randomBytes(LOGIN_CODE_LENGTH);
   let code = "";

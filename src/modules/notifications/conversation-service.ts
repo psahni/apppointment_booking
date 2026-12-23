@@ -187,14 +187,29 @@ export function createWhatsAppConversationService(
       }
     }
     const [phoneIdentity] = await tx
-      .select({ patientUserId: patientWhatsappIdentities.patientUserId })
+      .select({ patientUserId: patientWhatsappIdentities.patientUserId, userName: patientUser.name })
       .from(patientWhatsappIdentities)
+      .innerJoin(patientUser, eq(patientUser.id, patientWhatsappIdentities.patientUserId))
       .where(eq(patientWhatsappIdentities.senderHash, senderHash))
       .limit(1);
+    const savedName = phoneIdentity?.userName && phoneIdentity.userName !== "WhatsApp Patient"
+      ? phoneIdentity.userName
+      : undefined;
     if (phoneIdentity) {
       data.patientUserId = phoneIdentity.patientUserId;
       data.senderHash = senderHash;
     }
+    const startBookingFlow = async (): Promise<{ state: State; reply: ConversationMessage }> => {
+      if (phoneIdentity && savedName) {
+        data = { phone, name: savedName, patientUserId: phoneIdentity.patientUserId, senderHash };
+        return openBookingStart(data);
+      }
+      data = { phone, patientUserId: data.patientUserId, senderHash: data.senderHash };
+      return {
+        state: "WAITING_FOR_NAME",
+        reply: text("What name should we use for your appointment? Send Cancel to return to the main menu."),
+      };
+    };
 
     const normalized = incoming.trim(), command = normalized.toLowerCase();
     const cancellationCommand = command.replace(/[.!?]+$/, "").trimEnd().replace(/\s+/g, " ");
@@ -340,7 +355,9 @@ export function createWhatsAppConversationService(
         resetAmbiguity();
         state = "MAIN_MENU"; reply = await showMenu();
       } else if (command === "book" || normalized === "book_appointment") {
-        state = "WAITING_FOR_NAME"; data = { phone, patientUserId: data.patientUserId, senderHash: data.senderHash }; reply = text("What name should we use for your appointment? Send Cancel to return to the main menu.");
+        const next = await startBookingFlow();
+        state = next.state;
+        reply = next.reply;
       } else if (command === "cancel_booking") {
         resetAmbiguity();
         reply = withClinicContact("You can cancel your appointment in My appointments on the booking website or contact the clinic.", await clinicContact());
@@ -362,8 +379,11 @@ export function createWhatsAppConversationService(
     } else if (bareCancel || ["restart", "start over"].includes(command) || normalized === "cancel_booking") {
       state = "MAIN_MENU"; data = { phone, patientUserId: data.patientUserId, senderHash: data.senderHash }; reply = await showMenu();
     } else if (state === "MAIN_MENU") {
-      if (normalized === "book" || normalized === "book_appointment") { state = "WAITING_FOR_NAME"; data = { phone, patientUserId: data.patientUserId, senderHash: data.senderHash }; reply = text("What name should we use for your appointment? Send Cancel to return to the main menu."); }
-      else if (normalized === "support" || normalized === "contact_support") {
+      if (command === "book" || normalized === "book_appointment") {
+        const next = await startBookingFlow();
+        state = next.state;
+        reply = next.reply;
+      } else if (normalized === "support" || normalized === "contact_support") {
         resetAmbiguity();
         state = "SUPPORT_REQUESTED";
         reply = await supportReply();
@@ -371,8 +391,11 @@ export function createWhatsAppConversationService(
         reply = await handoffReply();
       } else reply = await showUnrecognizedMenu();
     } else if (state === "SUPPORT_REQUESTED") {
-      if (normalized === "book" || normalized === "book_appointment") { state = "WAITING_FOR_NAME"; data = { phone, patientUserId: data.patientUserId, senderHash: data.senderHash }; reply = text("What name should we use for your appointment? Send Cancel to return to the main menu."); }
-      else { state = "MAIN_MENU"; data = { phone, patientUserId: data.patientUserId, senderHash: data.senderHash }; reply = await showUnrecognizedMenu(); }
+      if (command === "book" || normalized === "book_appointment") {
+        const next = await startBookingFlow();
+        state = next.state;
+        reply = next.reply;
+      } else { state = "MAIN_MENU"; data = { phone, patientUserId: data.patientUserId, senderHash: data.senderHash }; reply = await showUnrecognizedMenu(); }
     } else if (state === "WAITING_FOR_NAME") {
       if (isStaleInteractiveId(normalized)) {
         reply = recordAmbiguity() >= HANDOFF_THRESHOLD
@@ -706,7 +729,12 @@ export function createWhatsAppConversationService(
               whatsappConsent: normalized === "confirm_updates",
             });
             state = "BOOKING_COMPLETED";
-            reply = withClinicContact(confirmationBody(receipt), contact);
+            const appointmentsUrl = (() => {
+              const base = globalThis.process.env.APP_URL?.trim();
+              if (!base) return undefined;
+              try { return new URL("/appointments", base).toString(); } catch { return undefined; }
+            })();
+            reply = withClinicContact(confirmationBody(receipt, appointmentsUrl), contact);
           } catch (error) {
             if (error instanceof BookingError && error.code === "SIGN_IN_REQUIRED") {
               data = { phone, name: data.name };

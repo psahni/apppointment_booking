@@ -246,16 +246,18 @@ describe("Phone-first WhatsApp & inbound Sign in with WhatsApp (#84)", () => {
     await flow.process(phone, randomUUID(), slotId);
     await flow.process(phone, randomUUID(), "confirm_no_updates");
 
-    // 2. Start a second booking chat and pause at WAITING_FOR_NAME, then send a web LOGIN code -> booking state stays intact!
-    await flow.process(phone, randomUUID(), "book");
+    // 2. Start a second booking chat (returning user jumps straight to SELECTING_DATE), then send a web LOGIN code -> booking state stays intact!
+    const returningDates = await flow.process(phone, randomUUID(), "book");
+    expect(returningDates?.state).toBe("SELECTING_DATE");
     const startRes = await postAuth(handler, "whatsapp/start");
     const { code } = await startRes.json() as { code: string };
     const browserCookie = cookieFrom(startRes, WHATSAPP_LOGIN_COOKIE);
     await flow.process(phone, randomUUID(), `LOGIN ${code}`);
 
-    // Sending a valid name next still continues the booking chat cleanly.
-    const afterLoginName = await flow.process(phone, randomUUID(), "Chat First Patient");
-    expect(afterLoginName?.state).toBe("SELECTING_DATE");
+    // Selecting a date next still continues the booking chat cleanly without being reset by LOGIN.
+    const nextDateId = returningDates?.reply.type === "list" ? returningDates.reply.rows[0].id : "";
+    const afterLoginDate = await flow.process(phone, randomUUID(), nextDateId);
+    expect(afterLoginDate?.state).toBe("SELECTING_SLOT");
 
     // 3. Browser completes Sign in with WhatsApp and sees the appointment booked in WhatsApp chat!
     const authRes = await postAuth(handler, "whatsapp/poll", {}, browserCookie);

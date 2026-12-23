@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { clinicContactSchema, contactSchema } from "@/modules/booking/models";
 import {
+  buildWhatsAppBookingUrl,
   buildWhatsAppLoginUrl,
   internalWhatsAppEmail,
   isInternalWhatsAppEmail,
   parseWhatsAppLoginCode,
+  readWhatsAppBookingUrl,
   readWhatsAppPublicNumber,
   verifiedPatientEmailAddress,
   whatsappWebLoginAvailable,
@@ -29,8 +31,11 @@ describe("WhatsApp phone-first login helpers (#84)", () => {
     expect(whatsappWebLoginAvailable({ WHATSAPP_CONVERSATION_ENABLED: "true" })).toBe(false);
   });
 
-  it("builds a clean wa.me URL without leading plus sign", () => {
+  it("builds clean wa.me login and direct booking URLs without leading plus sign", () => {
     expect(buildWhatsAppLoginUrl("+919876543210", "K7M9P2XQ")).toBe("https://wa.me/919876543210?text=LOGIN%20K7M9P2XQ");
+    expect(buildWhatsAppBookingUrl("+919876543210")).toBe("https://wa.me/919876543210?text=book");
+    expect(readWhatsAppBookingUrl({ WHATSAPP_CONVERSATION_ENABLED: "true", WHATSAPP_PUBLIC_NUMBER: "+919876543210" })).toBe("https://wa.me/919876543210?text=book");
+    expect(readWhatsAppBookingUrl({ WHATSAPP_CONVERSATION_ENABLED: "false", WHATSAPP_PUBLIC_NUMBER: "+919876543210" })).toBeNull();
   });
 
   it("identifies internal @whatsapp.local placeholders and never treats them as verified real emails", () => {
