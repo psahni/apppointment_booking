@@ -25,7 +25,7 @@ const appSecret = "local-scenario-whatsapp-secret-32chars";
 const publicNumber = "+919800001234";
 const syntheticPhoneDigits = `9198${String(Date.now()).slice(-8)}`;
 const syntheticPhone = `+${syntheticPhoneDigits}`;
-const dates = args.date ? [args.date] : futureDates(2, 14);
+const dates = args.date ? [args.date] : futureDates(1, 21);
 
 async function unusedPort() {
   const server = createServer();
@@ -185,7 +185,7 @@ async function main() {
       bookedDate = await page.locator("input#booking-date").inputValue();
       await initialOpen.click();
     } else {
-      for (const candidate of futureDates(1, 21)) {
+      for (const candidate of dates) {
         await page.goto(`${server.baseUrl}/book?date=${candidate}`, { waitUntil: "networkidle" });
         const available = page.locator("div[role='group'][aria-label='Appointment times'] button[aria-disabled='false']").first();
         if (await available.isVisible().catch(() => false)) {
