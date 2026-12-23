@@ -1,7 +1,14 @@
 # Feature Plan: #84 — Phone-First WhatsApp Booking & Sign in with WhatsApp
 
 > **Governing Issue:** [#84](https://github.com/psahni/apppointment_booking/issues/84) *(scope revised to Phone-First WhatsApp Registration + Inbound "Sign in with WhatsApp" — zero SMS, zero Meta `AUTHENTICATION` template)*  
+> **Editable Diagram:** [whatsapp-login-flow.excalidraw](./whatsapp-login-flow.excalidraw) (open in [excalidraw.com](https://excalidraw.com) or VS Code Excalidraw extension)  
 > **Workflow:** Specification-Driven Development (SDD) — **Phase 1 Approved ✅ | Phase 2 Approved ✅ | Phase 3 Implemented & Verified**
+
+---
+
+## Visual Handshake — How "Sign in with WhatsApp" Works
+
+![How Sign in with WhatsApp Works](./whatsapp-login-flow.svg)
 
 ---
 
