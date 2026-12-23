@@ -1,9 +1,10 @@
 import Image from "next/image";
-import { Activity, ArrowUpRight, CalendarDays, Check, Clock3, Heart, HeartPulse, MessageCircle, ShieldCheck, Sparkles, Stethoscope } from "lucide-react";
+import { Activity, ArrowUpRight, CalendarDays, Check, Clock3, Heart, HeartPulse, ShieldCheck, Sparkles, Stethoscope } from "lucide-react";
 import Link from "next/link";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Brand } from "@/components/layout/brand";
 import { Button } from "@/components/ui/button";
+import { WhatsAppIcon } from "@/components/ui/whatsapp-icon";
 import { readWhatsAppBookingUrl } from "@/modules/identity/whatsapp-login";
 import { getUiTheme } from "@/platform/ui-theme";
 
@@ -20,7 +21,7 @@ function ExistingHome({ whatsappBookingUrl }: { whatsappBookingUrl: string | nul
         <p className="ui-eyebrow mb-6 !text-primary">A little less waiting. A little more care.</p>
         <h1 className="text-4xl leading-[1.08] font-semibold tracking-[-0.055em] sm:text-6xl md:text-7xl">Care starts with<br /><span className="text-primary">a simpler appointment.</span></h1>
         <p className="mt-7 max-w-xl text-base leading-8 text-muted-foreground">Choose an available time, review your details and confirm your appointment. Sign in to keep track of your visits in one place.</p>
-        <div className="mt-8 flex flex-wrap items-center gap-3"><Button asChild><Link href="/book">Book appointment <ArrowUpRight aria-hidden="true" /></Link></Button>{whatsappBookingUrl && <Button asChild variant="outline"><a href={whatsappBookingUrl} target="_blank" rel="noopener noreferrer"><MessageCircle aria-hidden="true" className="size-4 text-primary" />Book on WhatsApp</a></Button>}<Button asChild variant="outline"><Link href="/appointments">My appointments</Link></Button></div>
+        <div className="mt-8 flex flex-wrap items-center gap-3"><Button asChild><Link href="/book">Book appointment <ArrowUpRight aria-hidden="true" /></Link></Button>{whatsappBookingUrl && <Button asChild variant="outline"><a href={whatsappBookingUrl} target="_blank" rel="noopener noreferrer"><WhatsAppIcon className="size-4" />Book on WhatsApp</a></Button>}<Button asChild variant="outline"><Link href="/appointments">My appointments</Link></Button></div>
       </section>
       <section id="what-to-expect" aria-label="What to expect" className="mb-16 grid gap-4 scroll-mt-8 md:grid-cols-3">
         {[
@@ -54,7 +55,7 @@ function PlayfulCareHome({ whatsappBookingUrl }: { whatsappBookingUrl: string | 
           <p className="mt-6 max-w-lg text-base leading-7 text-muted-foreground sm:text-lg sm:leading-8">Make time for your health without the extra steps. Find a visit that fits your day, then book it in just a few taps.</p>
           <div className="mt-8 flex flex-wrap items-center gap-3">
             <Button asChild className="playful-cta h-12 rounded-full px-6 text-sm"><Link href="/book">Book an appointment <ArrowUpRight aria-hidden="true" /></Link></Button>
-            {whatsappBookingUrl && <Button asChild variant="outline" className="h-12 rounded-full px-5 text-sm"><a href={whatsappBookingUrl} target="_blank" rel="noopener noreferrer"><MessageCircle aria-hidden="true" className="size-4 text-primary" />Book on WhatsApp</a></Button>}
+            {whatsappBookingUrl && <Button asChild variant="outline" className="h-12 rounded-full px-5 text-sm"><a href={whatsappBookingUrl} target="_blank" rel="noopener noreferrer"><WhatsAppIcon className="size-4" />Book on WhatsApp</a></Button>}
             <Link href="/appointments" className="inline-flex h-12 items-center rounded-full px-4 text-sm font-semibold text-foreground transition-colors hover:bg-card">My appointments</Link>
           </div>
           <div className="mt-8 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-medium text-muted-foreground">
@@ -124,7 +125,7 @@ function HoneyCocoaHome({ whatsappBookingUrl }: { whatsappBookingUrl: string | n
           <p className="mx-auto mt-6 max-w-xl text-base leading-7 text-muted-foreground sm:text-lg sm:leading-8">Finding time for your health can feel simple. Choose a visit that suits your day, and take the next step with confidence.</p>
           <div className="mt-8 flex flex-wrap justify-center gap-3">
             <Button asChild className="honey-main-cta h-12 px-6"><Link href="/book">Find an appointment <ArrowUpRight aria-hidden="true" /></Link></Button>
-            {whatsappBookingUrl && <Button asChild variant="outline" className="h-12 px-5"><a href={whatsappBookingUrl} target="_blank" rel="noopener noreferrer"><MessageCircle aria-hidden="true" className="size-4 text-primary" />Book on WhatsApp</a></Button>}
+            {whatsappBookingUrl && <Button asChild variant="outline" className="h-12 px-5"><a href={whatsappBookingUrl} target="_blank" rel="noopener noreferrer"><WhatsAppIcon className="size-4" />Book on WhatsApp</a></Button>}
             <Link href="/appointments" className="honey-secondary-link inline-flex h-12 items-center gap-2 px-4 text-sm font-semibold">View my appointments <ArrowUpRight aria-hidden="true" className="size-4" /></Link>
           </div>
         </div>
@@ -198,7 +199,7 @@ function FutureClinicHome({ whatsappBookingUrl }: { whatsappBookingUrl: string |
           <p className="mt-6 max-w-lg text-base leading-7 text-muted-foreground sm:text-lg sm:leading-8">A calmer way to find a time, confirm your visit, and keep your care in view. Everything you need, right where you need it.</p>
           <div className="mt-8 flex flex-wrap items-center gap-3">
             <Button asChild className="future-primary-cta h-12 rounded-xl px-6 text-sm"><Link href="/book">Book an appointment <ArrowUpRight aria-hidden="true" /></Link></Button>
-            {whatsappBookingUrl && <Button asChild variant="outline" className="h-12 rounded-xl px-5 text-sm"><a href={whatsappBookingUrl} target="_blank" rel="noopener noreferrer"><MessageCircle aria-hidden="true" className="size-4 text-primary" />Book on WhatsApp</a></Button>}
+            {whatsappBookingUrl && <Button asChild variant="outline" className="h-12 rounded-xl px-5 text-sm"><a href={whatsappBookingUrl} target="_blank" rel="noopener noreferrer"><WhatsAppIcon className="size-4" />Book on WhatsApp</a></Button>}
             <Link href="/appointments" className="future-secondary-cta inline-flex h-12 items-center gap-2 rounded-xl px-4 text-sm font-semibold">View my visits <ArrowUpRight aria-hidden="true" className="size-4" /></Link>
           </div>
           <div className="mt-8 flex flex-wrap gap-x-5 gap-y-2 text-xs font-medium text-muted-foreground"><span className="inline-flex items-center gap-2"><ShieldCheck aria-hidden="true" className="size-4 text-primary" />Private by design</span><span className="inline-flex items-center gap-2"><HeartPulse aria-hidden="true" className="size-4 text-[var(--coral)]" />Care, made clearer</span></div>

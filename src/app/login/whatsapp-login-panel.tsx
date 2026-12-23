@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ExternalLink, Loader2, MessageCircle, RefreshCw } from "lucide-react";
+import { ExternalLink, Loader2, RefreshCw } from "lucide-react";
 import { startNavigationProgress } from "@/components/layout/navigation-progress";
 import { Button } from "@/components/ui/button";
+import { WhatsAppIcon } from "@/components/ui/whatsapp-icon";
 import {
   pollPatientWhatsAppLogin,
   startPatientWhatsAppLogin,
@@ -89,7 +90,7 @@ export function WhatsAppLoginPanel({
   return (
     <div className="space-y-5">
       <div className="flex items-center gap-2 rounded-lg border bg-card px-3 py-2.5 text-xs font-medium">
-        <MessageCircle aria-hidden="true" className="size-3.5 text-primary" />
+        <WhatsAppIcon className="size-4" />
         Sign in with WhatsApp
       </div>
 
@@ -118,7 +119,7 @@ export function WhatsAppLoginPanel({
 
           <Button asChild className="w-full">
             <a href={challenge.whatsappUrl} target="_blank" rel="noopener noreferrer">
-              <MessageCircle aria-hidden="true" className="size-4" />
+              <WhatsAppIcon className="size-4" />
               Open WhatsApp
               <ExternalLink aria-hidden="true" className="size-3.5" />
             </a>

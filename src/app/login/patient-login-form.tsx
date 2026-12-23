@@ -3,9 +3,10 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { z } from "zod";
-import { Mail, MessageCircle } from "lucide-react";
+import { Mail } from "lucide-react";
 import { startNavigationProgress } from "@/components/layout/navigation-progress";
 import { Button } from "@/components/ui/button";
+import { WhatsAppIcon } from "@/components/ui/whatsapp-icon";
 import { requestPatientAuth } from "@/modules/identity/client";
 import { WhatsAppLoginPanel } from "./whatsapp-login-panel";
 
@@ -74,7 +75,7 @@ export function PatientLoginForm({
           <span className="w-full border-t" />
         </div>
         <Button type="button" variant="outline" disabled={!hydrated || !!pending} onClick={() => { setError(""); setMode("whatsapp"); }} className="w-full">
-          <MessageCircle aria-hidden="true" className="size-4 text-primary" />
+          <WhatsAppIcon className="size-4" />
           Sign in with WhatsApp
         </Button>
       </div>
