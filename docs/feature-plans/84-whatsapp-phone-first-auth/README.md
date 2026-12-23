@@ -275,7 +275,7 @@ Implemented on branch `feat/84-whatsapp-phone-auth` against GitHub Issue [#84](h
 - `pnpm test:integration` — **12 / 12 files, 379 / 379 real embedded-PostgreSQL tests passed** (including migration `0025_whatsapp_phone_auth.sql` replay, phone-first WhatsApp booking/cancellation, inbound `LOGIN <CODE>` webhook → browser poll → session cookie, single-use/cross-browser/expiry/isolation checks, and email-less web booking/notification skipping)
 - `pnpm test:e2e` — **89 / 89 Playwright Chromium E2E tests passed** (including new `tests/e2e/whatsapp-phone-auth.spec.ts`)
 - `pnpm build` — **passed** (Next.js webpack production build)
-- Documented runnable scenario added: `tests/scenarios/local-whatsapp-phone-auth.md` & `scripts/scenarios/local-whatsapp-phone-auth.mjs` *(requires local Postgres running via `pnpm db:local` + `pnpm db:migrate`)*
+- Documented runnable scenarios added: `tests/scenarios/1-local/04-patient-whatsapp-phone-auth.md` (`scripts/scenarios/local-whatsapp-phone-auth.mjs`) and `tests/scenarios/2-preview/01-patient-whatsapp-booking.md` (`scripts/scenarios/preview-whatsapp-booking.mjs`) — both executed and verified **PASS**
 
 ### Next Step (Preview-First Release Flow)
 1. Set `WHATSAPP_PUBLIC_NUMBER` in `.env.preview` / Vercel Preview environment variables (E.164 format, e.g. `+91...`) alongside `WHATSAPP_CONVERSATION_ENABLED=true`.
