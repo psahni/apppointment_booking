@@ -1,8 +1,8 @@
 import "server-only";
 import { APIError } from "better-auth/api";
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, eq, gt, isNotNull, or, sql } from "drizzle-orm";
 import type { ApplicationDatabase } from "@/db/connection";
-import { patientSession, patientUser } from "@/db/schema/auth";
+import { patientSession, patientUser, patientWhatsappIdentities } from "@/db/schema/auth";
 
 type PatientAuth = {
   api: { getSession(input: { headers: Headers; query: { disableCookieCache: true; disableRefresh: true } }):
@@ -17,8 +17,14 @@ export function createPatientAccessChecks(db: ApplicationDatabase, patientAuth: 
       const { session } = authenticated;
       const [current] = await db.select({ id: patientSession.id }).from(patientSession)
         .innerJoin(patientUser, eq(patientUser.id, patientSession.userId))
-        .where(and(eq(patientSession.id, session.id), eq(patientSession.userId, session.userId),
-          eq(patientSession.token, session.token), gt(patientSession.expiresAt, sql`clock_timestamp()`), eq(patientUser.emailVerified, true)));
+        .leftJoin(patientWhatsappIdentities, eq(patientWhatsappIdentities.patientUserId, patientUser.id))
+        .where(and(
+          eq(patientSession.id, session.id),
+          eq(patientSession.userId, session.userId),
+          eq(patientSession.token, session.token),
+          gt(patientSession.expiresAt, sql`clock_timestamp()`),
+          or(eq(patientUser.emailVerified, true), isNotNull(patientWhatsappIdentities.patientUserId)),
+        ));
       if (current) return { userId: session.userId, sessionId: session.id };
     }
     throw new APIError("UNAUTHORIZED", { message: "Sign in to view your appointments." });

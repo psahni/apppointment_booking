@@ -6,21 +6,36 @@ import { z } from "zod";
 import { Mail } from "lucide-react";
 import { startNavigationProgress } from "@/components/layout/navigation-progress";
 import { Button } from "@/components/ui/button";
+import { WhatsAppIcon } from "@/components/ui/whatsapp-icon";
 import { requestPatientAuth } from "@/modules/identity/client";
+import { WhatsAppLoginPanel } from "./whatsapp-login-panel";
 
 type Demo = { accounts: { email: string; name: string }[]; code: string };
 const subscribeToHydration = () => () => {};
 
-export function PatientLoginForm({ destination = "/appointments", demo }: { destination?: "/book" | "/appointments"; demo?: Demo }) {
+export function PatientLoginForm({
+  destination = "/appointments",
+  demo,
+  whatsappLoginEnabled = false,
+}: {
+  destination?: "/book" | "/appointments";
+  demo?: Demo;
+  whatsappLoginEnabled?: boolean;
+}) {
   const hydrated = useSyncExternalStore(subscribeToHydration, () => true, () => false);
   const router = useRouter();
+  const [mode, setMode] = useState<"email" | "whatsapp">("email");
   const [email, setEmail] = useState(demo?.accounts[0]?.email ?? "");
   const [code, setCode] = useState("");
   const [step, setStep] = useState<"email" | "code">("email");
   const [pending, setPending] = useState<"request" | "verify" | null>(null);
   const [error, setError] = useState("");
   const codeInput = useRef<HTMLInputElement>(null);
-  useEffect(() => { if (step === "code" && !pending) codeInput.current?.focus(); }, [step, pending]);
+  useEffect(() => { if (mode === "email" && step === "code" && !pending) codeInput.current?.focus(); }, [mode, step, pending]);
+
+  if (mode === "whatsapp" && whatsappLoginEnabled) {
+    return <WhatsAppLoginPanel destination={destination} onBack={() => setMode("email")} />;
+  }
 
   async function submit(method: "request" | "verify") {
     if (pending) return;
@@ -52,6 +67,19 @@ export function PatientLoginForm({ destination = "/appointments", demo }: { dest
       : <><p role="status" className="break-words text-sm leading-relaxed text-muted-foreground">Enter the sign-in code for<br /><span className="font-medium text-foreground">{email}</span></p><div><label htmlFor="patient-code" className="text-sm font-medium">Code</label><input ref={codeInput} id="patient-code" name="code" type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(event) => setCode(event.target.value)} disabled={!!pending} className="ui-input" /></div></>}
     {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
     <Button type="submit" loading={!!pending} disabled={!hydrated} className="w-full">{pending === "request" ? "Requesting code…" : pending === "verify" ? "Signing in…" : step === "email" ? (demo ? "Continue" : "Send code") : "Sign in"}</Button>
+    {whatsappLoginEnabled && step === "email" && (
+      <div className="space-y-4">
+        <div className="relative flex items-center justify-center text-xs text-muted-foreground">
+          <span className="w-full border-t" />
+          <span className="bg-background px-3">or</span>
+          <span className="w-full border-t" />
+        </div>
+        <Button type="button" variant="outline" disabled={!hydrated || !!pending} onClick={() => { setError(""); setMode("whatsapp"); }} className="w-full">
+          <WhatsAppIcon className="size-4" />
+          Sign in with WhatsApp
+        </Button>
+      </div>
+    )}
     {step === "code" && <div className="flex flex-wrap items-center justify-between gap-3 text-xs"><button type="button" disabled={!!pending} onClick={() => { setStep("email"); setCode(""); setError(""); }} className="rounded text-primary underline-offset-4 hover:underline disabled:opacity-50">Use another email</button><button type="button" disabled={!!pending} onClick={() => void submit("request")} className="rounded font-medium text-primary underline-offset-4 hover:underline disabled:opacity-50">Request new code</button></div>}
   </form>;
 }

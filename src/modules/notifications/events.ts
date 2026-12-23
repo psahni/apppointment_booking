@@ -54,6 +54,7 @@ export const reminderBookingEvents: BookingEvents = {
       startsAt: new Date(event.receipt.startsAt),
       at: event.at,
       whatsappConsent: event.whatsappConsent,
+      hasEmail: event.hasEmail,
     });
   },
 };
@@ -70,6 +71,7 @@ export const reminderLifecycleEvents: BookingCancellationEvents = {
       appointmentId: event.appointmentId,
       startsAt: event.startsAt,
       at: event.at,
+      hasEmail: event.hasEmail,
     });
   },
 };
@@ -108,7 +110,7 @@ export const whatsappCancellationEvents: BookingCancellationEvents = {
 
 export const emailBookingEvents: BookingEvents = {
   async created(tx, event) {
-    if (!appointmentEmailQueueEnabled()) return;
+    if (event.hasEmail === false || !appointmentEmailQueueEnabled()) return;
     await tx.insert(notifications).values({
       channel: "email",
       appointmentId: event.appointmentId,
@@ -122,7 +124,7 @@ export const emailBookingEvents: BookingEvents = {
 export const emailCancellationEvents: BookingCancellationEvents = {
   async cancelled(tx, event) {
     // Patient self-cancellations do not queue a cancellation email; staff cancellations do.
-    if (event.patientUserId || !appointmentEmailQueueEnabled()) return;
+    if (event.patientUserId || event.hasEmail === false || !appointmentEmailQueueEnabled()) return;
     const [appointment] = await tx
       .select({ startsAt: appointments.startsAt, durationMinutes: appointments.durationMinutes, cancelledByStaffId: appointments.cancelledByStaffId })
       .from(appointments)
@@ -139,7 +141,7 @@ export const emailCancellationEvents: BookingCancellationEvents = {
     });
   },
   async rescheduled(tx, event) {
-    if (!appointmentEmailQueueEnabled()) return;
+    if (event.hasEmail === false || !appointmentEmailQueueEnabled()) return;
     await tx.insert(notifications).values({
       channel: "email",
       appointmentId: event.appointmentId,

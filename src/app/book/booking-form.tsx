@@ -10,7 +10,7 @@ import type { AvailableTimes } from "@/modules/scheduling/slots";
 import { BookingReview } from "./booking-review";
 import { BookingDetails } from "./booking-details";
 
-type View = { email: string; availability: AvailableTimes };
+type View = { email: string | null; phone?: string | null; availability: AvailableTimes };
 type Slot = AvailableTimes["slots"][number];
 type Submission = { requestId: string; startsAt: string; visitTypeId?: string; name: string; phone: string; whatsappConsent: boolean };
 function dateLabel(date: string) {
@@ -26,7 +26,7 @@ export function BookingForm({ initial, whatsappDynamicRecipient = false }: { ini
   const [view, setView] = useState(initial), [date, setDate] = useState(initial.availability.noAvailableDates ? "" : initial.availability.date);
   const [selected, setSelected] = useState<Slot | null>(null);
   const [returningToDetails, setReturningToDetails] = useState(false);
-  const [name, setName] = useState(""), [phone, setPhone] = useState("");
+  const [name, setName] = useState(""), [phone, setPhone] = useState(initial.phone ?? "");
   const [whatsappConsent, setWhatsAppConsent] = useState(false);
   const [step, setStep] = useState<"choose" | "details" | "review">("choose");
   const [pending, setPending] = useState<"times" | "confirm" | null>(null);

@@ -8,7 +8,7 @@ import { formatVisitTypeMeta } from "@/modules/clinic/visit-types-model";
 type Props = {
   open: boolean; focusReview: boolean; locked: boolean; visit: { date: string; time: string };
   visitType?: { name: string; durationMinutes: number; feeLabel?: string } | null;
-  timezone: string; email: string; name: string; phone: string; error: string;
+  timezone: string; email: string | null; name: string; phone: string; error: string;
   whatsappConsent: boolean; whatsappDynamicRecipient?: boolean; onWhatsAppConsentChange: (value: boolean) => void;
   onNameChange: (value: string) => void; onPhoneChange: (value: string) => void; onReview: (event: FormEvent<HTMLFormElement>) => void; onClose: () => void;
 };
@@ -28,7 +28,7 @@ export function BookingDetails({ open, focusReview, locked, visit, visitType, ti
     <div className="my-5 rounded-lg bg-muted p-4 text-sm">{visitType && <p className="mb-1.5 text-xs font-medium text-primary">{visitType.name} · {formatVisitTypeMeta(visitType)}</p>}<p className="font-medium">{visit.date}</p><p className="mt-2">{visit.time}</p><p className="mt-1 text-xs text-muted-foreground">{timezone}</p></div>
     <form onSubmit={onReview} noValidate className="space-y-5">
       <div><label htmlFor="booking-name" className="text-sm font-medium">Full name</label><input id="booking-name" name="name" autoComplete="name" maxLength={100} value={name} onChange={(event) => onNameChange(event.target.value)} disabled={locked} className="ui-input" /></div>
-      <div><label htmlFor="booking-email" className="text-sm font-medium">Verified email</label><input id="booking-email" type="email" value={email} readOnly className="ui-input bg-muted" /><p className="ui-hint mt-2 text-xs">This is the email you signed in with.</p></div>
+      {email ? <div><label htmlFor="booking-email" className="text-sm font-medium">Verified email</label><input id="booking-email" type="email" value={email} readOnly className="ui-input bg-muted" /><p className="ui-hint mt-2 text-xs">This is the email you signed in with.</p></div> : <p className="rounded-lg border bg-muted/50 px-3 py-2.5 text-xs text-muted-foreground">Signed in with WhatsApp. No email is required for this booking.</p>}
       <div><label htmlFor="booking-phone" className="text-sm font-medium">Phone number</label><input id="booking-phone" name="phone" type="tel" autoComplete="tel" maxLength={40} placeholder={whatsappConsent ? "+91 98765 43210" : undefined} value={phone} onChange={(event) => onPhoneChange(event.target.value)} disabled={locked} className="ui-input" /></div>
       <div><label className="flex items-start gap-3 text-sm"><input type="checkbox" checked={whatsappConsent} disabled={locked} onChange={(event) => onWhatsAppConsentChange(event.target.checked)} className="mt-1" /><span>I agree to WhatsApp appointment notifications (optional)</span></label><p className="ui-hint mt-2 text-xs">{whatsappDynamicRecipient ? "Include your country code (for example, +91 98765 43210) to receive WhatsApp updates. You can withdraw consent in My appointments." : "You can withdraw consent in My appointments. During testing, notifications go only to the clinic’s registered test recipient."}</p></div>
       {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</p>}
