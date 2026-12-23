@@ -1,123 +1,118 @@
 # Nuvortiq Smart Booking — Solution Architecture & Technical Handover
 
-> **A native, WhatsApp-first appointment booking and clinic scheduling platform for independent specialist clinics.**
+> **A simple, WhatsApp-first appointment booking and clinic scheduling platform built for independent specialist clinics.**
 
 | Field | Details |
 | :--- | :--- |
-| **Document Type** | Solution Architecture & Technical Handover (Phase 1 Platform) |
-| **Prepared for** | Architecture Reference, Engineering Peers & Prospective Clinic Stakeholders |
+| **Document Type** | Solution Architecture & Technical Handover (Phase 1 — Completed & Verified) |
+| **Prepared for** | Clinic Stakeholders, Product Owners & Engineering Peers |
 | **Prepared by** | Prashant Sahni |
-| **Stack** | Next.js (App Router, TypeScript) · Vercel · Neon PostgreSQL (Drizzle ORM) · Better Auth · Meta WhatsApp Cloud API · Resend |
-| **Date** | December 2026 |
+| **Technology Stack** | Next.js (App Router, TypeScript) · Vercel · Neon PostgreSQL (Drizzle ORM) · Better Auth · Meta WhatsApp Cloud API · Resend · GitHub Actions Cron |
+| **Updated** | December 2026 (Phase 1 complete on `main`, migrations `0000`–`0025`) |
 
 ---
 
 > [!IMPORTANT]
-> **Document purpose** — Define the Phase 1 objectives, production architecture, scheduling and notification orchestration, data model, PII protection, operational boundaries, verification standards, and phased roadmap for **Nuvortiq Smart Booking**.
+> **What this document covers** — Everything built and verified in **Phase 1** for **one clinic, one branch, and one doctor**: 24/7 phone-first WhatsApp booking & cancellation, instant "Sign in with WhatsApp" on the web, email-based web booking, multiple visit types, automated 24-hour and 2-hour reminders, and a protected doctor/reception workspace.
 >
-> **Important boundary** — Covers the unified **Phase 1 platform** for **one clinic, one branch, and one doctor**: frictionless web booking, 24/7 WhatsApp booking/cancellation, doctor/staff workspace, multiple visit types, and automated 24h/2h reminders. Multi-clinic/multi-doctor tenancy, EHR/clinical records, online payments, and Google Calendar sync belong to later phases. Live clinic onboarding requires verified Resend sender domain, Meta WhatsApp Business sender/template approval, and production environment secrets.
+> **What stays outside Phase 1** — Multiple clinics or doctors, medical records / prescriptions (EHR), online payments, and Google Calendar sync belong to Phases 2 and 3. Going live for a real clinic requires that clinic's verified email domain (Resend), Meta WhatsApp Business sender & templates, and production secrets.
 
 ---
 
-## 1. Executive Summary & Objectives
+## 1. Executive Summary — What Problem We Solve
 
-Independent solo specialist clinics (1 doctor + 1–2 front-desk staff) typically manage appointments through disconnected phone calls, manual WhatsApp chats, paper/spreadsheet diaries, or marketplace directories. This drives preventable no-shows, unpredictable waiting times, front-desk interruptions, after-hours booking loss, scheduling conflicts, and loss of brand and patient ownership.
+Independent solo specialist clinics (1 doctor + 1–2 front-desk staff) usually juggle phone calls, manual WhatsApp chats, paper diaries, or doctor-listing marketplaces. That leads to missed appointments, long waiting-room delays, interrupted reception staff, lost after-hours bookings, and double-bookings.
 
-### Core Objectives
-1. **Patient & clinical experience:** Give patients live visibility into clinic hours and doctor availability, frictionless self-booking, predictable waiting times via right-sized visit slots, direct reception call-connect whenever needed, and a clear post-treatment follow-up path.
-2. **Clinic operations:** Unify web, WhatsApp, and front-desk booking on one conflict-proof PostgreSQL engine with automated 24h/2h reminders and smart cancellation backfill.
-3. **Privacy & PII minimization:** Store only minimal operational booking PII—with no clinical records or treatment information stored—protected by application-layer AES-256-GCM encryption, isolated auth schemas, and redacted logging.
+### Our 3 Simple Goals
+1. **Make booking effortless for patients:** Show real-time open slots on the clinic's website and let patients book directly in WhatsApp in under a minute — **no email code required** for WhatsApp bookings, right-sized visit lengths so waiting time drops, and the clinic's reception phone number always one tap away.
+2. **Give the clinic one reliable schedule:** Website bookings, WhatsApp chat bookings, and front-desk reception bookings all write into **one shared PostgreSQL schedule** — making double-bookings impossible — with automatic 24-hour and 2-hour reminders and smart cancellation backfill.
+3. **Keep patient data minimal and safe:** Store only basic contact and appointment details — **never medical records, symptoms, or prescriptions**. Lock sensitive contact details with strong encryption, keep patient and staff logins in separate rooms, and hide private details from system logs.
 
-**Proposed response:** **Nuvortiq Smart Booking**—a branded, native scheduling platform uniting frictionless web booking, a 24/7 WhatsApp conversational assistant, and a protected clinic workspace on a single transactional PostgreSQL core.
+### Phase 1 Capabilities Delivered
 
-| Capability | Business outcome |
+| Capability | What it means for the clinic and patients |
 | :--- | :--- |
-| **Unified multi-channel booking** | Web `/book`, 24/7 WhatsApp chat, and front-desk `/admin/book` share one engine—capturing after-hours demand with zero double-bookings. |
-| **Multiple visit types & dynamic slots** | Distinct durations and optional fee labels (*New Consult 30m*, *Follow-up 15m*, *Procedure 45m*) aligned on a 15-minute start grid reduce clinic overruns and waiting times. |
-| **Automated reminders & backfill** | Durable 24h and 2h WhatsApp/email reminders reduce no-shows; doctor cancellations notify patients with live same-day open slots and a direct rebooking link. |
-| **Clinic workspace & role boundaries** | Separate patient/clinic auth (admin 4-digit PIN, staff email OTP) keeps doctor policies protected and receptionists scoped to safe daily operations. |
-| **PII minimization & auditability** | No clinical records or treatment information stored; AES-256-GCM encrypted contacts, explicit withdrawable WhatsApp consent, 24h idempotent receipts, and tracked post-commit delivery states. |
+| **Two simple ways to book** | **Book on WhatsApp** (right from the home page, no login wall, no email needed) or **Book on the website** (`/book`) — plus front-desk booking (`/admin/book`). All three share one conflict-proof schedule. |
+| **Password-free "Sign in with WhatsApp"** | Patients who booked on WhatsApp can view or cancel their visits on the website without creating a password or typing an email — they tap a button (or scan a QR code), send one pre-filled code in WhatsApp, and the website signs them in automatically. |
+| **Multiple visit types & smart slots** | Clinics configure real visit lengths and optional fee labels (*New Consultation 30m*, *Follow-up 15m*, *Procedure 45m*) on a smart 15-minute start grid so appointments fit cleanly without overruns. |
+| **Automated 24h & 2h reminders + backfill** | Scheduled WhatsApp and email reminders cut preventable no-shows. If the doctor cancels a visit, patients get the short reason, live same-day open slots, and a direct link to rebook. |
+| **Safe doctor & receptionist boundaries** | The doctor signs in with a 4-digit PIN and controls clinic rules; receptionists sign in with email codes and handle daily front-desk bookings without touching doctor policies. |
+| **Privacy-first by design** | Zero clinical data stored; encrypted contact records (`AES-256-GCM`), explicit withdrawable WhatsApp consent, duplicate-click protection, and tracked message delivery status. |
 
 ---
 
-## 2. Problem Framing, Doctor/Patient Perspective & Scope
+## 2. How Patients & Clinics Experience Nuvortiq
 
-The platform resolves four operational failures in solo specialist practices:
-1. **Preventable no-shows** — Missed appointments directly erode specialist chair time when automated WhatsApp/email reminders are absent.
-2. **After-hours & phone chaos** — Live calls and manual WhatsApp threads interrupt reception and lose evening/weekend bookings.
-3. **Scheduling conflicts & waiting-room delays** — Mixed visit durations, buffers, breaks, and cancellations cause double-bookings, clinic overrun, and manual rebooking phone tag.
-4. **Marketplace leakage & EHR bloat** — Aggregator directories show competing doctors; full EHR suites add unwanted clinical charting overhead.
+### Everyday Design Principles (Plain English)
+- **Honest live availability:** Patients immediately see clinic hours, holiday or special-hour overrides, and live slot availability. Already-booked times clearly show as **Unavailable** rather than quietly vanishing.
+- **Zero login friction for WhatsApp users:** A brand-new patient clicks **Book on WhatsApp** on the home page, sends `"book"`, gives their name once, picks a visit type, date, and time, and is confirmed immediately — **no email address and no email OTP needed**. Returning WhatsApp patients skip even the name step and jump straight to picking a slot.
+- **Always a human escape hatch:** Automation never traps a patient. Full dates, late-cancel rules, unrecognized WhatsApp messages, or urgent needs immediately display the clinic's direct reception phone number.
+- **Clear non-clinical boundary:** Returning patients can book a configured **Follow-up Visit** (for example, *15 min — Free within 7 days*) or call reception. Nuvortiq never gives medical advice or stores clinical notes; medical questions stay between doctor and patient.
 
-### Doctor & Patient Experience Principles
-- **Transparent clinic hours & live availability:** Patients immediately see clinic hours, holiday/special-hours overrides, and real-time open slots (occupied times appear as **Unavailable**, never silently omitted).
-- **Zero hassle & lower waiting time:** Guest web booking and WhatsApp chat confirm in seconds without a pre-booking OTP wall; per-visit-type durations and buffers keep consultations on schedule.
-- **Direct reception call-connect:** Automation never traps a patient. Full dates, cancellation cutoffs/cooldowns, unrecognized WhatsApp inputs, or urgent requests immediately surface the clinic's direct reception phone number.
-- **Post-treatment follow-up boundary:** Returning patients book a configured **Follow-up Visit** type (e.g., *15 min — Free within 7 days*) or call reception via the contact details on every confirmation and manage link. Nuvortiq intentionally excludes open-ended clinical chat or automated medical advice; clinical triage stays human.
+### Privacy & Minimal Data Policy
 
-### PII & Data Minimization Posture
-
-| Category | Policy |
+| Category | Plain-English Rule |
 | :--- | :--- |
-| **Collected operational PII** | Patient name, phone (E.164 when WhatsApp is requested), optional/login email, visit date/time/type, and consent/audit timestamps. |
-| **No clinical records or treatment information stored** | No symptoms, diagnoses, prescriptions, medical history, lab files, or payment card numbers. Cancellation reasons are short **nonclinical** text only. |
-| **Protection controls** | Contact payloads (`name`, `email`, `phone`) encrypted with **AES-256-GCM** (`BOOKING_DATA_KEY` + `appointment.id` AAD). WhatsApp state encrypted and indexed by keyed phone hash. Contacts, tokens, and OTPs redacted from logs; no unauthenticated phone/reference lookup. |
+| **What we store** | Patient name, phone number (for WhatsApp), optional email, visit type, date/time, and consent/audit timestamps. |
+| **What we NEVER store** | No symptoms, diagnoses, prescriptions, lab reports, medical history, or payment cards. Cancellation reasons are short non-clinical text only (e.g., *"Doctor unavailable"*). |
+| **How it is protected** | Patient contact details (`name`, `email`, `phone`) are locked using strong encryption (`AES-256-GCM`) with a dedicated secret key (`BOOKING_DATA_KEY`) kept separate from login secrets. WhatsApp phone numbers are matched using a secret one-way fingerprint (hash) rather than plain text. Logs automatically hide contacts, codes, and tokens. |
 
-### Phase 1 Scope & Clinic Onboarding Assumptions
+### Phase 1 Scope vs. Later Phases
 
-| In Scope (Phase 1) | Out of Scope (Phase 2 / 3) |
+| Delivered in Phase 1 | Planned for Phase 2 & Phase 3 |
 | :--- | :--- |
-| One clinic, one branch, one doctor | Multi-clinic / multi-doctor SaaS tenancy |
-| Frictionless guest + account web booking (`/book`) | EHR, clinical notes, prescriptions, insurance billing |
-| 24/7 WhatsApp booking, cancellation & reminders | Open-ended clinical messaging / telemedicine chat |
-| Multiple visit types + display fee labels | Online deposits / consultation payments (Phase 3) |
-| Doctor/staff workspace, agenda, reschedule & status | Google Calendar sync & Google Review automation (Phase 2) |
+| One clinic, one branch, one doctor | Multiple clinics or multiple doctors |
+| Phone-first 24/7 WhatsApp booking, cancel & reminders | Medical records, prescriptions, or insurance billing (out of scope) |
+| Web booking (`/book`), email OTP login & "Sign in with WhatsApp" | Automated Google Review requests & Patient Directory (Phase 2) |
+| Multiple visit types with durations & display fee labels | Optional Google Calendar mirror sync (Phase 2) |
+| Doctor/staff workspace, daily agenda, reschedule & visit status | Consultation deposits / online payments & waitlist backfill (Phase 3) |
 
-**Onboarding assumptions to validate per clinic:**
-- Clinic timezone, weekly opening intervals, visit types (names, durations, optional fee labels), buffers, lead time, and booking horizon.
-- Post-treatment follow-up protocol (dedicated Follow-up visit type vs. reception callback workflow).
-- Meta WhatsApp Business Account, dedicated sender phone ID, and approved utility templates (confirmations, cancellations, 24h/2h reminders).
-- Verified clinic email domain and `EMAIL_FROM` sender in Resend.
-- Patient cancellation policy fit (defaults: 2h late-cancel cutoff, 3h cooldown after 2 cancellations, no online fees).
-- Jurisdiction-specific privacy notice, PII retention schedule, and database hosting region.
+### Checklist Before Onboarding a Live Clinic
+- Confirm clinic timezone, weekly hours, visit types (names, durations, fee labels), buffers, lead time, and booking horizon.
+- Confirm follow-up policy (dedicated Follow-up visit type vs. reception phone call).
+- Set up the clinic's Meta WhatsApp Business sender, public WhatsApp number (`WHATSAPP_PUBLIC_NUMBER`), permanent token, and approved utility message templates.
+- Verify the clinic's email domain and sender address (`EMAIL_FROM`) in Resend.
+- Confirm cancellation rules (defaults: under 2 hours = late cancel with no fee; 2 cancellations = 3-hour cooldown with reception phone fallback).
+- Confirm privacy notice, data retention window, and database hosting region.
 
 ---
 
-## 3. Target Platform Architecture
+## 3. System Architecture — How the Pieces Fit Together
 
-Nuvortiq Smart Booking is a **modular monolith** built with **Next.js (App Router, strict TypeScript)** on **Vercel**, backed by **Neon Serverless PostgreSQL** via **Drizzle ORM/Kit**, with **Meta WhatsApp Cloud API** and **Resend** as post-commit external adapters.
+Nuvortiq is built as **one clean, well-organized web application** (a modular monolith) running on **Vercel**, backed by **Neon PostgreSQL**, with **Meta WhatsApp Cloud API**, **Resend Email**, and a **GitHub Actions Cron** job handling messaging outside the booking database transaction.
 
 ```mermaid
 flowchart TB
-    subgraph CHANNELS["1. Experience & Intake Channels"]
-        WEB["Patient Web Portal (/book, /appointments)<br/>Guest booking, manage link & OTP history"]
-        WA_IN["WhatsApp Chat Assistant<br/>24/7 conversational booking, cancel & reminder replies"]
-        ADMIN_UI["Clinic Workspace (/admin)<br/>Calendar, settings, visit types, staff & agenda"]
-        CRON["Vercel Cron Scheduler<br/>Periodic sweep for 24h & 2h reminders"]
+    subgraph CHANNELS["1. How People Use Nuvortiq"]
+        WEB["Patient Website (/, /login, /book, /appointments)<br/>Book on WhatsApp · Sign in with WhatsApp or Email"]
+        WA_IN["WhatsApp Chat Assistant<br/>24/7 phone-first booking, cancel, LOGIN code & reminder replies"]
+        ADMIN_UI["Clinic Workspace (/admin)<br/>Calendar, hours, visit types, staff & daily agenda"]
+        CRON["GitHub Actions Cron (every 10 min)<br/>Triggers due 24h & 2h reminders via CRON_SECRET"]
     end
 
-    subgraph EDGE["2. Edge, Auth & API Boundary (Next.js App Router on Vercel)"]
-        AUTH["Separate Auth Boundaries (Better Auth)<br/>Patient OTP & Signed Manage Tokens | Staff OTP | Admin PIN"]
-        VALID["Validation & Guards<br/>Zod schemas, HMAC-SHA256 webhook check, origin guards"]
-        ROUTES["Thin HTTP Adapters (/api/patient, /api/admin, /api/webhooks, /api/cron)"]
+    subgraph EDGE["2. Front Door & Security Checks (Next.js on Vercel)"]
+        AUTH["Separate Login Systems (Better Auth)<br/>Patient: Email OTP + Inbound WhatsApp | Staff: Email OTP | Doctor: 4-Digit PIN"]
+        VALID["Input & Signature Guards<br/>Zod schemas, Meta HMAC signature check, origin & cookie checks"]
+        ROUTES["Thin API Endpoints (/api/patient, /api/admin, /api/webhooks, /api/cron)"]
     end
 
-    subgraph DOMAIN["3. Modular Domain Core (src/modules/)"]
-        M_ID["identity & staff<br/>Live DB sessions, PIN lockout, instant revoke"]
-        M_CL["clinic & scheduling<br/>Visit types, 15-min grid, overrides, breaks"]
-        M_BK["booking (Shared Engine)<br/>Doctor lock, GiST check, idempotency, reschedule"]
-        M_NT["notifications<br/>Consent, E.164 check, templates, retry state"]
+    subgraph DOMAIN["3. Core Business Rules (src/modules/)"]
+        M_ID["identity & staff<br/>Live DB sessions, PIN lockout, WhatsApp login handshake, instant staff revoke"]
+        M_CL["clinic & scheduling<br/>Visit types, 15-min slot grid, holiday overrides, doctor breaks"]
+        M_BK["booking (Shared Engine)<br/>Doctor lock, no-overlap rule, duplicate-click shield, reschedule"]
+        M_NT["notifications<br/>Consent & phone checks, templates, retry tracking, WhatsApp chat bot"]
     end
 
-    subgraph DATA["4. Transactional Data Foundation (Neon PostgreSQL + Drizzle)"]
-        DB_AUTH["Isolated Auth Schemas<br/>patient_auth.* | staff_auth.* & staff_access"]
-        DB_SCHED["Scheduling & Occupancy<br/>clinic_settings, visit_types, weekly_hours, day_overrides, reservations (GiST)"]
-        DB_BOOK["Booking & Audit<br/>appointments (AES-256-GCM), booking_audit, booking_requests"]
-        DB_NOTIF["Messaging & Chat State<br/>notifications, whatsapp_consents, whatsapp_conversations"]
+    subgraph DATA["4. Single Source of Truth (Neon PostgreSQL + Drizzle)"]
+        DB_AUTH["Separate Login Tables<br/>patient_auth.*, patient_whatsapp_identities, whatsapp_login_challenges | staff_auth.*, staff_access"]
+        DB_SCHED["Schedule & Busy Time<br/>clinic_settings, visit_types, weekly_hours, day_overrides, reservations (no-overlap)"]
+        DB_BOOK["Bookings & History<br/>appointments (encrypted contacts), booking_audit, booking_requests"]
+        DB_NOTIF["Messages & Chat Memory<br/>notifications, whatsapp_consents, whatsapp_conversations, webhook dedupe"]
     end
 
-    subgraph EXT["5. External Providers (Strictly Post-Commit)"]
-        META["Meta WhatsApp Cloud API<br/>Dynamic E.164 delivery & utility templates"]
-        RESEND["Resend Email API<br/>Confirmations, reminders, cancellations & OTPs"]
+    subgraph EXT["5. External Messaging Services (Called Only After Saving)"]
+        META["Meta WhatsApp Cloud API<br/>24/7 chat replies, confirmations, cancellations & reminders"]
+        RESEND["Resend Email API<br/>Confirmations, reminders, cancellations, reschedules & login codes"]
     end
 
     WEB --> EDGE
@@ -138,208 +133,221 @@ flowchart TB
     M_NT --> DB_NOTIF
     M_NT --> DB_BOOK
 
-    M_NT -. "Post-commit via after() & Cron" .-> META
-    M_NT -. "Post-commit via after() & Cron" .-> RESEND
+    M_NT -. "After DB commit (after() & Cron)" .-> META
+    M_NT -. "After DB commit (after() & Cron)" .-> RESEND
 ```
 
-### Architecture Interpretation
-- **One scheduling engine across all channels:** Web, WhatsApp, and reception execute identical `scheduling` and `booking` services—eliminating rule drift.
-- **PostgreSQL owns availability:** Viewing slots creates no hold; only explicit confirmation acquires the doctor row lock, validates availability, and commits occupancy, audit, receipt, and notification rows atomically. PostgreSQL's GiST exclusion constraint independently prevents overlapping reservations.
-- **Thin API adapters:** Route handlers validate input and auth; domain invariants stay inside `src/modules/*`.
-- **Isolated auth & zero cookie caching:** `patient_auth` and `staff_auth` use separate Better Auth instances, secrets, and cookies with `cookieCache: false` for immediate staff revocation.
-- **Post-commit external I/O:** Confirmations/cancellations dispatch via Next.js `after()`; 24h/2h reminders run via Vercel Cron over persisted PostgreSQL rows. Messaging outages never roll back bookings.
+### 5 Plain-English Architecture Rules
+1. **One engine for every channel:** Website, WhatsApp, and reception desk all run the exact same booking rules — no mismatched slots or duplicate logic.
+2. **PostgreSQL is the boss of the calendar:** Browsing slots never holds a time. When someone confirms, the database locks the doctor's schedule, checks availability, and saves the visit + busy slot + receipt + message job in one atomic step.
+3. **Separate doors for patients and clinic staff:** Patient logins (`patient_auth`) and clinic logins (`staff_auth`) live in separate database schemas with different cookies and secrets. Cookie caching is turned off so deactivating a receptionist blocks them on their very next click.
+4. **Messages never delay or undo a booking:** Confirmations send right after the database saves (via Next.js `after()`), and 24h/2h reminders sweep every 10 minutes via GitHub Actions Cron. If WhatsApp or email is down, the booking still stays safely saved.
+5. **Zero SMS cost for phone sign-in:** Instead of paying for SMS OTPs or paid WhatsApp authentication templates, patients initiate a free WhatsApp message (`LOGIN <CODE>`) inside Meta's free 24-hour customer service window.
 
-### Production Stack Mapping
+### Technology Stack Summary
 
-| Concern | Production Capability | Purpose / Operational Caveat |
+| Area | Tool Used | Why We Use It (Plain English) |
 | :--- | :--- | :--- |
-| **Web & API runtime** | Vercel (Next.js App Router, TypeScript, Tailwind, shadcn/ui) | Managed TLS, serverless scaling, and `after()` post-response execution. `after()` is best-effort on abrupt shutdown; pending rows recover via Cron or staff retry. |
-| **Operational database** | Neon Serverless PostgreSQL 17 + Drizzle ORM / Drizzle Kit | Single source of truth for scheduling, bookings, auth, audit, and notifications. Explicit reviewed SQL migrations (`drizzle/`); separate migration and runtime DB roles. |
-| **Auth & access** | Better Auth (Email OTP) + Admin 4-digit PIN plugin + signed guest manage links | `cookieCache: false` live DB checks. Admin PIN has persistent 5-attempt / 15-min lockout; staff use email OTP only; guests receive scoped manage/cancel links. |
-| **WhatsApp messaging** | Meta WhatsApp Cloud API + HMAC-SHA256 webhooks | 24/7 conversational booking/cancel, dynamic E.164 confirmations, cancellation backfill, and 24h/2h reminders. Requires verified sender, token monitoring, and approved templates. |
-| **Email messaging** | Resend Transactional API | Confirmations, reminders, cancellations, reschedules, and OTPs. Requires verified `EMAIL_FROM` domain. API acceptance does not prove inbox delivery. |
-| **Scheduled reminders** | Vercel Cron + PostgreSQL notification rows | Durable periodic sweep claiming due 24h and 2h reminders (`scheduled_for <= now()`), avoiding long-lived in-memory timers and reducing duplicate-send risk through persistent notification state and deduplication. |
+| **Website & APIs** | Vercel (Next.js App Router, TypeScript, Tailwind, shadcn/ui) | Fast global hosting with HTTPS, Preview environments for testing, and post-response `after()` dispatch. |
+| **Database** | Neon Serverless PostgreSQL 17 + Drizzle ORM | Reliable cloud PostgreSQL that enforces non-overlapping slots and stores every booking, audit record, and reminder. Explicit reviewed SQL migrations (`drizzle/0000`–`0025`). |
+| **Login & Access** | Better Auth + Admin PIN Plugin + Inbound WhatsApp Login Plugin | Live database session checks on every request. Doctor uses 4-digit PIN (5-try lockout); staff use email OTP; patients use email OTP or "Sign in with WhatsApp". |
+| **WhatsApp Messaging** | Meta WhatsApp Cloud API + signed webhooks (`uqr` for QR codes) | Handles 24/7 chat booking, dynamic patient confirmations, cancellation backfill, reminders, and `LOGIN <CODE>` sign-in verification. |
+| **Email Messaging** | Resend Transactional API | Sends email confirmations, reminders, cancellations, reschedules, and login codes (automatically skipped for phone-only WhatsApp patients who have no email on file). |
+| **Reminder Scheduler** | GitHub Actions Cron (`notifications-cron.yml`) + PostgreSQL rows | Runs every 10 minutes, calls the `CRON_SECRET`-protected endpoint, and dispatches due 24h/2h reminders (`scheduled_send_at <= now()`). |
 
 ---
 
-## 4. Booking, Cancellation & Notification Orchestration
+## 4. How Phone-First WhatsApp Booking & "Sign in with WhatsApp" Work
 
-Every appointment mutation follows one deterministic flow: **intake & validation → availability & policy check → locked atomic PostgreSQL commit → post-commit notification & reminder dispatch**.
+One of Phase 1's biggest wins is letting mobile patients book on WhatsApp **with zero email hassle**, and later sign in to the website with one tap — without paying for SMS.
+
+```mermaid
+sequenceDiagram
+    participant P as Patient (Browser)
+    participant S as Nuvortiq Server & DB
+    participant W as WhatsApp App + Meta
+
+    Note over P,W: Step A — Start Sign-In on Website (/login)
+    P->>S: Clicks "Sign in with WhatsApp"
+    S->>S: Creates random 8-char code (e.g. J9B4CS87) + browser secret<br/>Saves hashes in whatsapp_login_challenges (5-min expiry)
+    S-->>P: Sets HttpOnly cookie (nuvortiq-wa-login) + shows wa.me button & QR code
+
+    Note over P,W: Step B — Patient Proves Phone Ownership in WhatsApp (Free)
+    P->>W: Opens wa.me link or scans QR -> pre-filled "LOGIN J9B4CS87" -> taps Send
+    W->>S: Meta sends signed webhook with patient's verified phone + "LOGIN J9B4CS87"
+    S->>S: Matches code hash -> finds or creates patient_whatsapp_identities<br/>Marks challenge VERIFIED (linked to patient account)
+    S-->>W: Replies in WhatsApp: "You're signed in! Return to your browser."
+
+    Note over P,W: Step C — Browser Automatically Signs In
+    P->>S: Browser polls /api/auth/patient/whatsapp/poll every 2s (sends HttpOnly cookie)
+    S->>S: Verifies code + same-browser cookie match -> marks CONSUMED<br/>Creates real Better Auth patient session cookie
+    S-->>P: Redirects automatically to /appointments (or /book)
+```
+
+### First-Time vs. Returning WhatsApp Booking (Plain English)
+- **First-time WhatsApp patient:** Clicks **Book on WhatsApp** on the home page → WhatsApp opens with `"book"` ready to send → bot asks for their **Name** (once) → creates their verified phone profile automatically (no email code needed) → guides them through Visit Type, Date, and Time → confirms the visit and sends a direct link to view appointments on the website.
+- **Returning WhatsApp patient:** Clicks **Book on WhatsApp** again (same link) or sends `"book"` → the bot already recognizes their verified phone number → **skips asking for their name** and goes straight to picking Visit Type, Date, and Time.
+- **Why another person can't hijack the login:** Even if someone guesses or forwards a `LOGIN` code, only the **original browser** holding the hidden `nuvortiq-wa-login` cookie can finish the sign-in. Codes expire in 5 minutes and work only once.
+
+---
+
+## 5. Booking, Cancellation & Notification Flow
+
+Every booking change follows one predictable path: **receive request → check rules & open slots → lock doctor & save everything together → send messages after saving**.
 
 ```mermaid
 flowchart TB
-    S1["01 INTAKE<br/>Patient picks visit & time<br/>(Web, WhatsApp, or Desk)"]
-    S2["02 VALIDATE<br/>Slot open? Type active?<br/>Limits & phone valid?"]
-    S3["03 ATOMIC COMMIT<br/>Lock doctor, reserve slot,<br/>save visit & queue notices"]
-    S4["04 DISPATCH<br/>Send confirmation now;<br/>schedule 24h & 2h reminders"]
-    S5["05 OBSERVE<br/>Audit log, 24h receipt,<br/>staff delivery retry view"]
+    S1["1. RECEIVE REQUEST<br/>Patient or staff picks visit & time<br/>(Website, WhatsApp, or Desk)"]
+    S2["2. CHECK CLINIC RULES<br/>Is slot open? Visit type active?<br/>Daily limit & phone valid?"]
+    S3["3. LOCK & SAVE ONCE<br/>Lock doctor, reserve slot,<br/>save visit & queue notices"]
+    S4["4. SEND MESSAGES<br/>Send confirmation now;<br/>schedule 24h & 2h reminders"]
+    S5["5. TRACK & RECOVER<br/>Audit log, 24h click shield,<br/>staff retry view"]
 
     S1 --> S2 --> S3 --> S4 --> S5
 
-    S3 --> OA["A. Booking Successful<br/>Appointment saved and time slot reserved.<br/>Confirmation and manage link sent to patient.<br/>24-hour and 2-hour reminders scheduled."]
-    S2 -. "Conflict / rule hit" .-> OB["B. Booking Rejected<br/>Slot unavailable, visit type inactive, or booking rule violated (e.g., daily limit or cooldown).<br/>No appointment created.<br/>Patient shown available slots or clinic reception number."]
-    S4 -. "Provider failure / timeout" .-> OC["C. Notification Problem<br/>Appointment remains confirmed.<br/>HTTP 429: retry up to three attempts.<br/>Uncertain delivery: no automatic resend; staff review required."]
+    S3 --> OA["Outcome A: Booking Confirmed<br/>Slot is locked and saved.<br/>WhatsApp/email confirmation sent (email skipped if phone-only).<br/>24h and 2h reminders queued."]
+    S2 -. "Slot taken or rule hit" .-> OB["Outcome B: Politely Blocked<br/>Slot unavailable, visit inactive, or limit/cooldown reached.<br/>Nothing saved; live open slots or reception phone shown."]
+    S4 -. "Provider down / timeout" .-> OC["Outcome C: Message Issue<br/>Booking stays safely confirmed.<br/>Rate limit (429) retries up to 3x.<br/>Uncertain send waits for staff check."]
 ```
 
-### Core Orchestrated Workflows (5 Simple Rules to Recall)
+### 5 Core Workflows at a Glance
 
-| Workflow | What happens (in one breath) | Key rule to remember |
+| Workflow | What happens | Key rule to remember |
 | :--- | :--- | :--- |
-| **1. Booking** *(Web, WhatsApp, Reception)* | Lock doctor schedule → reserve buffered slot → save encrypted contact, audit, 24h receipt & queue confirmation + 24h/2h reminders atomically. | **Browsing never holds a slot.** Patients get max 1 active visit/day; staff bookings never auto-link patient accounts. |
-| **2. Doctor / staff cancel** *(Agenda)* | Mark cancelled with required nonclinical reason → free slot (or block time for doctor) → snapshot live same-day open slots → queue rebooking notice. | **Staff cancel only clinic-created visits;** doctor handles patient visits & time blocks. Suggested slots are never reserved. |
-| **3. Patient self-cancel** *(Manage link, Portal, WhatsApp)* | Verify owner & pre-start time → free slot → suppress pending reminders → queue neutral *"Cancelled at your request"* confirmation. | **Under 2h = late** (no fee). **2 cancellations = 3h self-booking cooldown** (reception phone shown). |
-| **4. Staff reschedule & status** *(Agenda)* | Move reservation atomically to new buffered slot, replace pending 24h/2h reminders & queue notice; or mark `completed` / `no_show`. | **All-or-nothing reschedule:** if the new slot fails, the original booking stays intact. Patients cancel & rebook instead. |
-| **5. Automated reminders & chat** *(Cron + WhatsApp)* | Cron claims due 24h & 2h reminders → re-verifies `confirmed` status & active consent → sends via Meta/Resend; chat handles menu & Confirm/Cancel replies. | **Never send blindly:** cancelled visits or withdrawn consent stop delivery; unrecognized chat always surfaces reception phone. |
+| **1. Booking** *(Web, WhatsApp, Desk)* | Lock doctor's calendar → reserve buffered slot → save encrypted contact, audit log, 24h click shield, and queue confirmation + 24h/2h reminders together. | **Viewing never holds a slot.** Patients get max 1 active visit/day; front-desk bookings never auto-link to a patient's online account. |
+| **2. Doctor / staff cancel** *(Agenda)* | Mark visit cancelled with a short non-clinical reason → free the slot (or block that time if doctor is away) → capture live same-day open slots → send rebooking notice. | **Staff can cancel only desk-created visits;** the doctor handles patient visits and time blocks. Suggested open slots are never reserved. |
+| **3. Patient self-cancel** *(Website or WhatsApp)* | Confirm the patient owns the visit and it hasn't started → free the slot → cancel pending reminders → send neutral *"Cancelled at your request"* confirmation. | **Under 2 hours = late** (no fee). **2 cancellations = 3-hour cooldown** before self-booking again (reception phone shown). |
+| **4. Staff reschedule & visit status** *(Agenda)* | Move the slot atomically to a new time, replace old 24h/2h reminders, and notify the patient; or mark visit `completed` / `no_show`. | **All-or-nothing move:** if the new slot fails, the original appointment is untouched. Patients cancel and book fresh instead. |
+| **5. Automated reminders & chat** *(Cron + WhatsApp)* | Every 10 minutes, Cron picks up due 24h & 2h reminders → double-checks the visit is still confirmed & consent is active → sends via Meta/Resend; chat handles Confirm/Cancel replies. | **Never send blindly:** cancelled visits or withdrawn consent stop reminders automatically; phone-only patients never queue email jobs. |
 
-> **One-sentence recall rule:** *Every change locks the doctor first, commits booking + occupancy + notice intent together in PostgreSQL, and only calls Meta/Resend after commit.*
+### 6 Safety Nets When Things Go Wrong
 
-### Failure and Safe-Stop Behaviour (6 Predictable Guards)
-
-| What can go wrong | How the system reacts | Safety rule to recall |
-| :--- | :--- | :--- |
-| **Two people book the same slot** | Row lock (`FOR UPDATE`) queues the second writer; PostgreSQL GiST rejects any overlap (`23P01` → `409`) and shows live alternatives. | **Zero double-bookings**, enforced by the database itself. |
-| **Double-click or dropped mobile signal** | 24-hour actor-scoped receipt (`booking_requests`) replays the exact original confirmation without creating a duplicate visit or send. | **Safe retries within 24h;** expired keys are rejected. |
-| **Missing consent or bad phone number** | Missing/withdrawn consent suppresses WhatsApp; non-E.164 phones are blocked on `/book` (or marked non-retryable `failed`). | **Never call Meta** without active consent + valid E.164 phone. |
-| **Meta or Resend fails / times out** | Booking stays saved. Rate-limit (`429`) retries up to 3 times. Timeouts or `5xx` become **`uncertain`** (never auto-resent). | **Messaging failure never undoes a booking;** never blind-resend `uncertain`. |
-| **Server stops right after commit** | Notification row stays `pending` in PostgreSQL; the Cron sweep or staff agenda retry picks it up safely. | **DB row is durable**, even if `after()` stops mid-flight. |
-| **Expired token or test flag in prod** | Admin workspace displays a Meta token-expiry warning banner. Test recipient & `0000` test login fail closed in production. | **Fail closed in production** — test shortcuts can never leak live. |
-
-**Notification states at a glance:** `pending` (queued, retryable) · `accepted` (provider accepted API call, not inbox proof) · `failed` (definite error, safe manual retry if retryable) · `uncertain` (unknown outcome, inspect—never auto-resend) · `suppressed` (visit cancelled or consent withdrawn).
-
----
-
-## 5. Data Model & Domain Governance
-
-PostgreSQL is the authoritative booking store. The schema cleanly separates **operating rules** (`weekly_hours`, `day_overrides`) from **UTC occupancy** (`reservations`) so restoring normal hours never erases appointments or manual doctor breaks.
-
-### Core Entities & Invariants
-
-| Entity / Table Group | Key Information | Relationship / Invariant |
-| :--- | :--- | :--- |
-| `patient_auth.*`, `staff_auth.*`, `staff_access` | Isolated user/session/OTP tables; `staff_access` role (`admin` \| `staff`), active flag, salted PIN hash, failed count, lock expiry | Separate Better Auth schemas; single admin enforced (`staff_access_pin_owner`); staff cannot hold PINs; deactivation wipes sessions & pending OTPs transactionally. |
-| `clinic_settings`, `doctor_profile` | Clinic name, phone, address, IANA timezone; doctor name, default duration, buffer before/after, lead time, horizon | Singleton rows (`id = 1`); `doctor_profile` row serves as the pessimistic lock target (`FOR UPDATE`) for all schedule and booking mutations. |
-| `visit_types` | `id`, `name`, `description`, `fee_label` (display-only), `duration_minutes` (5–240), `sort_order`, `is_active`, `is_default` | Partial unique index guarantees at most one default; check constraint requires default to be active; server guarantees >= 1 active visit type. |
-| `weekly_hours`, `day_overrides` | Day-of-week opening intervals; clinic-local date override (`closed` holiday or `custom` replacement hours) | `day_overrides` replace weekly hours for one local date only; `assertAppointmentsFit` blocks hour reductions that strand future confirmed appointments (`409`). |
-| `reservations` | `kind` (`appointment` \| `block`), UTC `[starts_at, ends_at)` including buffers | Protected by SQL-only GiST exclusion constraint (`reservation_no_overlap` using `tstzrange ... WITH &&`) — physically prevents overlapping bookings and breaks. |
-| `appointments` | Explicit `patient_user_id` or staff creator, `visit_type_id`, snapshotted `visit_type_name`/`duration_minutes`/buffers/timezone, `contact_ciphertext`, `status`, cancellation metadata | `status` in `confirmed \| cancelled \| completed \| no_show`. Retains full history and snapshotted visit rules so later settings edits never rewrite past bookings. |
-| `booking_audit`, `booking_requests` | Append-only lifecycle events (create, cancel, reschedule, status); 24h actor-scoped idempotency receipts | Audit written inside every mutation transaction; receipts replay exact outcome within 24h and reject expired keys. |
-| `notifications`, `whatsapp_consents`, `whatsapp_conversations`, `whatsapp_webhook_messages` | Unified email/WhatsApp jobs (`channel`, `event`, `status`, `scheduled_for`, attempts, safe error, same-day slot snapshot); consent/withdrawal timestamps; encrypted chat state & `wamid` dedupe | Keyed by appointment/event/channel; consent is appointment-specific and withdrawable; WhatsApp sender indexed via keyed hash only; raw payloads and OTPs never persisted. |
-
-### Domain Governance Rules
-- **Clinic-local dates vs. UTC occupancy:** Weekly hours, date overrides, daily agendas, and patient limits use the clinic's IANA timezone; all occupancy instants and intervals store UTC (`timestamptz`) with booked timezone/duration/buffer snapshots.
-- **Multi-visit-type slot stepping:** With 1 active visit type, slots step by `bufferBefore + duration + bufferAfter`. With multiple active visit types, candidates evaluate on a **15-minute start grid** (or the visit's duration if `< 15m`), checking full `duration + buffers` against hours, breaks, and `reservations` so 45m procedures still pack cleanly beside 15m/30m visits.
-- **Cancellation & booking fairness:** Max 1 non-cancelled patient-created visit per clinic-local day (`completed`/`no_show` count; `cancelled` frees the day). Self-cancellation `< 2h` before start is flagged `late` (`= 2h` is on time); 2 patient cancellations trigger a 3-hour self-booking cooldown with reception call fallback.
-- **Single-doctor GiST note:** `reservation_no_overlap` relies on singleton `doctor_id = 1` without `btree_gist`. Supporting multiple doctors in V2 requires migrating this constraint to scope per `doctor_id` using `btree_gist`.
-
----
-
-## 6. Security, PII Protection & Operational Boundaries
-
-| Control | Production Approach |
+| What could go wrong | How Nuvortiq handles it safely |
 | :--- | :--- |
-| **Identity & session isolation** | Separate Better Auth instances, secrets, cookies, and PostgreSQL schemas for patients vs. clinic staff. `cookieCache: false` enforces live DB checks on every protected request; staff deactivation revokes access immediately. |
-| **PII encryption & key separation** | Booking contacts encrypted with AES-256-GCM using dedicated 32-byte `BOOKING_DATA_KEY` + fresh 12-byte IV + `appointment.id` AAD. WhatsApp conversation state encrypted with derived key and keyed sender hash. `BOOKING_DATA_KEY` is isolated from auth secrets and backed up separately. |
-| **Admin PIN protection** | Four-digit PINs stored as slow salted hashes bound to server secret (never hardcoded or logged). Persistent serialized DB lockout: 5 failed attempts → 15-minute lock. PIN change requires admin session + current PIN and revokes all admin sessions. |
-| **Request & webhook integrity** | Server-side Zod validation at all boundaries; Meta webhook raw-body `X-Hub-Signature-256` HMAC verification; signed scoped manage tokens for guest bookings; private `Cache-Control` headers on authenticated routes; forged-request origin checks. |
-| **Ownership & least privilege** | Patients access only explicitly linked appointments or their own signed manage link—never via phone/reference search. Clinic-created visits never auto-link patient accounts. Separate restricted PostgreSQL runtime vs. migration credentials. |
-| **Redacted observability** | Tokens, PINs, OTPs, patient contacts, and raw Meta/Resend payloads are never logged. Notification diagnostics record safe error codes and provider message IDs only. |
+| **Two people book the exact same slot at once** | The doctor's schedule lock lines them up one by one, and PostgreSQL's built-in no-overlap rule (`GiST`) physically blocks any overlap — returning live alternatives to the second person. |
+| **Patient double-clicks or loses mobile signal** | A 24-hour duplicate-click shield (`booking_requests`) replays the exact same confirmation without creating a second visit or duplicate message. |
+| **Missing WhatsApp consent or invalid phone** | Withdrawn consent skips WhatsApp silently; bad phone numbers are blocked on `/book` (never sent to Meta). |
+| **Meta or Resend fails or times out** | The saved booking is **never** rolled back. Temporary rate limits (`429`) retry up to 3 times; timeouts become **`uncertain`** so staff can inspect before deciding whether to resend. |
+| **Server restarts right after saving a visit** | Because the message job is already saved in PostgreSQL, the 10-minute Cron sweep or staff retry button delivers it cleanly. |
+| **Expired Meta token or test shortcut in prod** | Admin workspace warns when the Meta token is invalid/expired; local test codes (`0000`) fail closed outside localhost development. |
 
-### Where Automation Acts, Where Clinic Staff Decide
-
-| Boundary Level | Examples | Guardrail |
-| :--- | :--- | :--- |
-| **Automate within policy** | Slot calculation, conflict checks, booking confirmation, 24h/2h reminders, same-day open-slot snapshots, WhatsApp menu navigation, `late`/cooldown classification. | Deterministic PostgreSQL constraints, active-consent re-checks, E.164 validation, bounded retries (`429` max 3). |
-| **Doctor / staff decision required** | Setting clinic hours/overrides/breaks/visit types, cancelling patient-created visits, blocking cancelled time, rescheduling, marking `completed`/`no_show`, investigating `uncertain` sends, handling post-treatment clinical queries. | Authenticated admin/staff session, role-scoped endpoints, required nonclinical reason on cancellations, immutable audit trail. |
-| **System must never do** | Provide clinical/medical advice, double-book buffered slots, auto-resend `uncertain` notifications, message unconsented/invalid WhatsApp numbers, auto-link clinic bookings to patient accounts, expose bookings by phone lookup, run migrations at startup, or enable test mode in production. | Database constraints, fail-closed config guards, strict schema/session separation, no clinical records or treatment information stored. |
-
-### Key Architecture Trade-Offs
-- **Modular monolith vs. microservices:** One Next.js + Drizzle codebase keeps deployment, typing, and transactional integrity simple for solo clinics while preserving clean domain boundaries (`src/modules/*`).
-- **Pessimistic doctor lock + GiST vs. optimistic retries:** Serializing booking writes on the singleton `doctor_profile` row prevents conflicting concurrent scheduling decisions (competing requests wait briefly for the lock), while PostgreSQL's GiST constraint provides an independent engine-level backstop.
-- **`after()` + Cron sweep vs. external message broker:** Avoids operating Redis/SQS/separate worker processes in Phase 1 while keeping durable PostgreSQL notification state and safe retry recovery.
-- **Application-layer AES-256-GCM vs. DB encryption alone:** Protects patient contact PII even against accidental read-replica dumps or raw table exports, at the operational cost of safeguarding `BOOKING_DATA_KEY`.
-- **Single-doctor schema vs. premature multi-tenant SaaS:** Ships faster with simpler queries and stronger constraints; deliberate migrations (including `btree_gist` per-doctor exclusion) will introduce multi-doctor support only when validated.
+**Message status labels:** `pending` (waiting to send) · `accepted` (provider accepted the request) · `failed` (definite error, safe manual retry if temporary) · `uncertain` (timed out — check first, never auto-resend) · `suppressed` (safely stopped because visit was cancelled or consent withdrawn).
 
 ---
 
-## 7. Engineering, Verification & Operational Readiness
+## 6. Database Design — Clean & Conflict-Proof
 
-### Engineering Standards
-- **Spec-driven incremental delivery:** Every slice defines explicit acceptance criteria in a GitHub issue, ships isolated domain/UI/test changes, and records changed-file purposes and verification evidence in its PR.
-- **Strict typing & modular boundaries:** Strict TypeScript, Zod boundary schemas, thin API routes, and isolated domain modules (`identity`, `clinic`, `scheduling`, `booking`, `staff`, `notifications`).
-- **Explicit migration discipline:** All schema changes live in ordered, reviewed SQL files (`drizzle/0000`–`0023+`), preserving `0003`'s GiST exclusion constraint. Migrations run explicitly via `pnpm db:migrate` / `pnpm db:migrate:preview`—never on app boot.
-- **Three-layer test pyramid (zero live provider sends):**
-  - *Unit (`tests/unit/*`, Vitest):* Slot engine, 15-min grid, timezone math, cancellation policies, E.164/env/config guards, email/WhatsApp formatting.
-  - *Integration (`tests/integration/*`, Vitest + disposable embedded PostgreSQL 17):* Full migration replay, concurrent double-booking races, idempotency, separate auth schemas, PIN lockout, staff deactivation, notifications, and WhatsApp conversation flows.
-  - *End-to-End (`tests/e2e/*`, Playwright Chromium desktop/mobile):* Isolated Next.js + PostgreSQL journeys across auth, clinic setup, availability, calendar, patient/receptionist booking, cancellations, staff management, and notifications.
-- **CI quality gates:** GitHub Actions runs lint, typecheck, unit tests, real-PostgreSQL integration tests, Playwright E2E, and production webpack build on pushes and PRs.
+PostgreSQL is the single source of truth (migrations `drizzle/0000` through `0025`). The database separates **clinic opening hours** ("the sign on the front door") from **busy time slots** ("the doctor's appointment notebook") so restoring regular hours never erases booked patients or lunch breaks.
 
-### Operational & Product Metrics
+### Main Table Groups
 
-| Measure | What It Tracks |
+| Table Group | What it stores | Built-in Protection Rule |
+| :--- | :--- | :--- |
+| `patient_auth.*`, `patient_whatsapp_identities`, `whatsapp_login_challenges` | Patient accounts, live sessions, verified WhatsApp phone links (encrypted phone + keyed hash), and 5-minute single-use `LOGIN` challenges | Completely separate schema from staff; one verified WhatsApp number maps to one patient; placeholder `@whatsapp.local` addresses are blocked from email OTP (`403`). |
+| `staff_auth.*`, `staff_access` | Doctor (`admin`) and receptionist (`staff`) logins, active flag, salted PIN hash, and lockout counters | Only one admin can hold a PIN (`staff_access_pin_owner`); disabling a receptionist wipes their active sessions and pending codes immediately. |
+| `clinic_settings`, `doctor_profile`, `visit_types` | Clinic name, phone, timezone; doctor defaults & buffers; visit types (`name`, `duration_minutes`, optional `fee_label`, active/default flags) | `doctor_profile` is locked (`FOR UPDATE`) during every booking change. At least one active default visit type is always enforced (`0024`). |
+| `weekly_hours`, `day_overrides` | Regular weekly opening times; one-date holiday (`closed`) or special-hours (`custom`) overrides | Shrinking hours is automatically blocked (`409`) if any future confirmed patient would fall outside the new hours. |
+| `reservations` | Every busy UTC time block (`appointment` or doctor `block`), including buffers | Database-level no-overlap rule (`reservation_no_overlap` GiST constraint from `0003`) makes overlapping slots physically impossible. |
+| `appointments`, `booking_audit`, `booking_requests` | Confirmed/cancelled/completed visits with snapshotted visit rules and encrypted contacts; append-only history log; 24h duplicate-click receipts | Snapshotting duration, name, and buffers means future clinic edits never rewrite historical appointments. |
+| `notifications`, `whatsapp_consents`, `whatsapp_conversations`, `whatsapp_webhook_messages` | Queued email/WhatsApp jobs (`scheduled_send_at`, status, attempts, safe error, same-day open slots), appointment consent, encrypted chat state, and webhook dedupe | Re-checks consent before sending; ignores duplicate Meta webhooks (`wamid`); never stores raw chat payloads or OTPs. |
+
+### Key Scheduling Rules
+- **Local clinic days vs. exact UTC times:** Daily limits, holidays, and agendas follow the clinic's local timezone; all actual slot start/end times are saved in UTC so daylight-saving changes never cause confusion.
+- **Smart 15-minute slot grid:** When a clinic has one visit type, slots step by that visit's full length + buffers. When a clinic has multiple visit types (e.g., 15m, 30m, 45m), open times align on a **15-minute grid** checking the full duration + buffers so different visit lengths pack cleanly side by side.
+- **Note for future multi-doctor growth:** Today's database no-overlap constraint assumes `doctor_id = 1`. Adding multiple doctors later will upgrade that constraint to check overlaps per `doctor_id` (using `btree_gist`).
+
+---
+
+## 7. Security, Privacy & Human Boundaries
+
+| Protection Area | How Nuvortiq Keeps It Safe |
 | :--- | :--- |
-| **No-show rate** | `no_show / (completed + no_show)` — primary ROI indicator validating 24h/2h reminder impact. *Pilot hypothesis: target 30–60% relative reduction, to be validated against the clinic's baseline.* |
-| **After-hours booking share** | Percentage of confirmed bookings created outside clinic opening hours via web `/book` and WhatsApp chat. |
-| **Cancellation & backfill recovery** | Doctor/patient cancellations, `late` cancellation ratio, and slots re-booked via same-day backfill links. |
-| **Notification delivery health** | Counts by `channel` and `status` (`pending`, `accepted`, `failed`, `uncertain`, `suppressed`), retry rate, and Meta token health. |
-| **Integrity & access signals** | `409 SLOT_UNAVAILABLE` collision rate, PIN lockout triggers, webhook signature rejections, and Cron sweep lag. |
+| **Separate logins & instant logout** | Patient and staff auth live in separate schemas with different cookies and secrets. Because cookie caching is disabled, every protected page checks PostgreSQL live. |
+| **Encrypted patient contacts** | Contact fields (`name`, `email`, `phone`) use `AES-256-GCM` encryption with a dedicated 32-byte `BOOKING_DATA_KEY` backed up separately from login keys. |
+| **Doctor PIN safety** | 4-digit PINs are stored as slow salted hashes. Five wrong tries trigger a persistent 15-minute lockout across servers. Changing a PIN logs out all admin sessions. |
+| **Signed webhooks & safe cookies** | Every Meta webhook is verified with its cryptographic signature (`X-Hub-Signature-256`); "Sign in with WhatsApp" binds each login code to an `HttpOnly` browser cookie (`nuvortiq-wa-login`). |
+| **Strict data ownership** | Patients only see visits explicitly linked to their own account — never searchable by phone number or booking reference. Clinic-booked visits never auto-link to a patient login. |
+| **Clean, private logs** | Phone numbers, emails, OTPs, PINs, and raw provider responses are redacted from logs; staff see only safe error summaries and message IDs. |
 
----
+### What Automation Handles vs. What Clinic Staff Decide
 
-## 8. Phased Product Roadmap
-
-| Phase | Scope | Exit Evidence |
+| Level | Examples | Built-in Guardrail |
 | :--- | :--- | :--- |
-| **Phase 1 — Solo-Clinic Platform (Target Baseline)** | Branded web booking (guest + account), 24/7 WhatsApp booking/cancel, dynamic patient WhatsApp (`#71`), automated 24h/2h reminders (`#82`), multiple visit types (`#83`), frictionless guest booking (`#84`), doctor/staff workspace, agenda/reschedule/backfill, Resend + Meta integration. | **Go-to-Market Gate:** Onboard 2–3 solo specialist clinics for a 60-day pilot; validate live reminder delivery, real before/after no-show drop, and zero double-bookings. |
-| **Phase 2 — Doctor Retention** | Auto WhatsApp Google Review request (~2h after `completed`), Patient Directory / quick search with visit history & 1-line visit note, and optional Google Calendar outbound sync (PostgreSQL remains authoritative). | Higher clinic retention, organic clinic Google review growth, and eliminated dual-calendar checking. |
-| **Phase 3 — Monetization & Backfill** | Consultation deposits/payments (UPI / Razorpay / Stripe), automated WhatsApp cancellation waitlist backfill (notify 3–5 waitlisted patients on open slot), and Monthly ROI summary card. | Near-zero no-shows on paid deposits, automated slot refill, and clear retention metrics justifying higher pricing tiers. |
+| **Automated within clinic rules** | Live slot calculation, conflict prevention, instant confirmations, 24h & 2h reminders, same-day open-slot lists, WhatsApp booking & `LOGIN` verification, late-cancel & cooldown rules. | Database constraints, active-consent checks, E.164 phone checks, and bounded retries (`429` max 3). |
+| **Doctor / receptionist decides** | Clinic hours, holidays, breaks, visit types, cancelling patient visits, blocking cancelled time, rescheduling, marking `completed`/`no_show`, investigating `uncertain` messages, medical follow-ups. | Authenticated doctor/staff session, role-checked actions, required non-clinical cancellation reason, and audit history. |
+| **System will NEVER do** | Give medical advice, double-book a slot, auto-resend an `uncertain` message, message an unconsented number, auto-link front-desk bookings to patient accounts, run migrations automatically on startup, or allow test logins in production. | Hard database rules, fail-closed production guards, isolated auth schemas, and zero clinical data storage. |
 
 ---
 
-## 9. System Capability Mapping & Operational Disclosures
+## 8. Quality, Testing & Verification Coverage
 
-| Application Surface | Domain Module(s) | Automated Verification Coverage |
+Phase 1 has been verified end-to-end across **three automated test layers** plus an **ordered QA scenario runbook** (zero live sends during automated tests):
+
+- **Unit tests (`tests/unit/`, 14 files — 171 tests):** Slot math, 15-min grid, timezone handling, reminders, visit types, WhatsApp formatting, `LOGIN` code helpers, and security/env guards.
+- **Real PostgreSQL integration tests (`tests/integration/`, 12 files — 379 tests):** Full `0000`–`0025` migration replay, concurrent double-booking races, 24h receipts, separate auth schemas, PIN lockouts, staff revocation, reminders, visit types, and phone-first WhatsApp auth/booking.
+- **Browser End-to-End tests (`tests/e2e/`, 13 specs — 89 tests):** Full Playwright Chromium desktop & mobile flows covering login, clinic setup, calendar, visit types, web booking, WhatsApp phone auth, cancellations, staff roles, and notifications.
+- **Ordered QA Scenario Runbook (`tests/scenarios/`):** Organized cleanly by stage and role (`1-local/` → `2-preview/` → `3-diagnostics/`) so any tester can verify local and live Vercel Preview environments step by step.
+
+### Capability-to-Test Map
+
+| Feature Area | Domain Modules | Verification Coverage |
 | :--- | :--- | :--- |
-| **Patient Web Booking (`/book`)** | `scheduling`, `booking`, `clinic`, `notifications` | `tests/unit/availability.test.ts`, `booking.test.ts`; `tests/integration/booking.test.ts`; `tests/e2e/booking.spec.ts` |
-| **Patient Portal & Manage Link (`/login`, `/appointments`)** | `identity`, `booking`, `notifications` | `tests/integration/patient.test.ts`, `cancellation.test.ts`; `tests/e2e/patient.spec.ts`, `cancellation.spec.ts` |
-| **WhatsApp Webhook & Reminders (`/api/webhooks/whatsapp`, `/api/cron/*`)** | `notifications`, `scheduling`, `booking` | `tests/unit/whatsapp*.test.ts`; `tests/integration/notifications.test.ts`, `whatsapp-conversation.test.ts`; `tests/e2e/notifications.spec.ts` |
-| **Clinic Agenda & Reception Booking (`/admin/appointments`, `/admin/book`)** | `booking`, `notifications`, `identity` | `tests/integration/booking.test.ts`, `cancellation.test.ts`; `tests/e2e/doctor-appointments.spec.ts`, `receptionist-booking.spec.ts` |
-| **Clinic Settings, Visit Types, Availability & Calendar (`/admin/settings`, `/availability`, `/calendar`)** | `clinic`, `scheduling` | `tests/unit/clinic-configuration.test.ts`, `calendar-layout.test.ts`; `tests/integration/clinic.test.ts`, `availability.test.ts`; `tests/e2e/clinic.spec.ts`, `availability.spec.ts`, `calendar.spec.ts` |
-| **Clinic Auth & Staff Access (`/admin`, `/admin/staff`)** | `identity`, `staff` | `tests/integration/foundation.test.ts`, `staff.test.ts`; `tests/e2e/auth.spec.ts`, `staff.spec.ts` |
+| **Web Booking & Visit Types (`/book`)** | `scheduling`, `booking`, `clinic`, `notifications` | `unit/availability`, `booking`, `visit-types`; `integration/booking`, `visit-types`; `e2e/booking`, `visit-types` |
+| **Patient Login, WhatsApp Sign-In & Portal (`/login`, `/appointments`)** | `identity`, `booking`, `notifications` | `unit/whatsapp-login`; `integration/patient`, `cancellation`, `whatsapp-phone-auth`; `e2e/patient`, `cancellation`, `whatsapp-phone-auth` |
+| **WhatsApp Bot, Dynamic Sends & Reminders (`/api/webhooks/whatsapp`, `/api/cron/*`)** | `notifications`, `scheduling`, `booking` | `unit/whatsapp*`, `reminders`; `integration/notifications`, `whatsapp-conversation`; `e2e/notifications`; `scenarios/1-local` & `2-preview` |
+| **Daily Agenda & Reception Booking (`/admin/appointments`, `/admin/book`)** | `booking`, `notifications`, `identity` | `integration/booking`, `cancellation`; `e2e/doctor-appointments`, `receptionist-booking` |
+| **Clinic Setup, Hours & Calendar (`/admin/settings`, `/availability`, `/calendar`)** | `clinic`, `scheduling` | `unit/clinic-configuration`, `calendar-layout`; `integration/clinic`, `availability`; `e2e/clinic`, `availability`, `calendar` |
+| **Doctor PIN & Staff Management (`/admin`, `/admin/staff`)** | `identity`, `staff` | `integration/foundation`, `staff`; `e2e/auth`, `staff` |
 
-### Operational Disclosures & Pre-Launch Gates
-- **External clinic provisioning required per deployment:** Live sends require clinic-owned Resend verified domain (`EMAIL_FROM`), Meta WhatsApp Business sender ID, permanent system-user token, and approved Meta utility templates.
-- **Pre-launch security hardening (M6 — mandatory launch gate):** Essential auth, validation, encryption, and PIN lockout are built in. Because serverless instances do not share in-memory rate-limit state, do not expose public booking endpoints to broad traffic until distributed rate-limiting and abuse protection are implemented and tested.
-- **Backup & key restoration drill (mandatory pre-pilot check):** Verify Neon PostgreSQL point-in-time restore together with `BOOKING_DATA_KEY` recovery before real patients book—restoring the database without the encryption key still leaves patient contact data unrecoverable.
-- **Single-doctor architectural constraint:** Revising the `0003` GiST constraint (`btree_gist` per `doctor_id`) and doctor-row locking scope is mandatory before introducing multiple doctors.
+### Metrics to Watch During Clinic Pilots
+- **No-show rate:** `no_show / (completed + no_show)` — tracks the real impact of 24h & 2h reminders (pilot hypothesis: 30–60% relative drop vs. clinic baseline).
+- **After-hours booking share:** Share of bookings confirmed outside opening hours via WhatsApp and `/book`.
+- **Backfill recovery:** Cancelled visits quickly refilled via same-day open-slot links.
+- **Delivery health:** Counts by status (`pending`, `accepted`, `failed`, `uncertain`, `suppressed`) and Meta token health.
 
 ---
 
-## 10. Open Decisions, Runbook & Handover Checklist
+## 9. Product Roadmap & Pre-Launch Gates
 
-### Open Decisions Before Live Clinic Pilot
-- Confirm production Vercel + Neon hosting region aligned with the clinic's local data-residency requirements.
-- Finalize clinic privacy notice, WhatsApp consent wording, and PII archival/deletion retention schedule.
-- Confirm Meta utility template exact wording/variables for confirmations, cancellations (with same-day slots), and 24h/2h reminders.
-- Confirm PIN-change / forgotten-PIN recovery operational flow (server-side PIN-change service exists; self-service UI/recovery SOP to be finalized before self-managed rollout).
-- Agree on support ownership for `uncertain` notification investigations and Meta token rotation alerts.
+| Phase | Status & Scope | Milestone Goal |
+| :--- | :--- | :--- |
+| **Phase 1 — Solo-Clinic Platform** | **Completed & verified on `main`.** Phone-first WhatsApp booking + "Sign in with WhatsApp" (`#84`), dynamic patient WhatsApp (`#71`), automated 24h/2h reminders (`#82`), multiple visit types (`#83`), web booking, doctor/staff workspace, agenda/reschedule/backfill, Resend + Meta Cloud API. | **Pilot Gate:** Onboard 2–3 solo specialist clinics for a 60-day pilot to measure real no-show drop and after-hours bookings. |
+| **Phase 2 — Doctor Retention** | Auto WhatsApp Google Review link (~2h after `completed`), receptionist Patient Directory & quick search with 1-line visit note, optional outbound Google Calendar sync. | Grow clinic Google reviews organically and eliminate double-checking two calendars. |
+| **Phase 3 — Revenue & Backfill** | Consultation deposits / online payments (UPI / Razorpay / Stripe), automated WhatsApp cancellation waitlist backfill, and Monthly ROI summary card. | Near-zero no-shows on paid slots and clear monthly proof of ROI. |
 
-### Local & Preview Run Guide
+### Mandatory Checks Before Serving Real Patients
+1. **Clinic provider setup:** Configure the clinic's own verified Resend sender (`EMAIL_FROM`), Meta WhatsApp Business sender & `WHATSAPP_PUBLIC_NUMBER`, permanent system-user token, approved templates, and `NOTIFICATIONS_CRON_URL` / `NOTIFICATIONS_CRON_SECRET`.
+2. **Shared abuse / rate-limit hardening (M6 gate):** Essential auth, encryption, and PIN lockouts are live today. Before opening public traffic broadly, add distributed rate-limiting across serverless instances.
+3. **Database + encryption key restore drill:** Practice restoring a Neon PostgreSQL backup together with `BOOKING_DATA_KEY` — a database backup without the encryption key cannot unlock patient contacts.
+4. **Multi-doctor schema upgrade (future only):** Upgrade the `0003` GiST constraint to scope per `doctor_id` (`btree_gist`) before adding a second doctor.
 
-| Action | Command |
+---
+
+## 10. Quick Runbook & Live Demo Walkthrough
+
+### Developer Commands
+
+| Task | Command |
 | :--- | :--- |
-| **Install pinned dependencies** | `pnpm install --frozen-lockfile` *(Node 24 LTS / 26, pnpm 12.18.0)* |
-| **Start local PostgreSQL 17** | `pnpm db:local` *(127.0.0.1:54329, stored in `.local/postgres`)* |
-| **Apply migrations (local / Neon preview)** | `pnpm db:migrate` · `pnpm db:migrate:preview` *(never auto-run at boot)* |
-| **Bootstrap initial doctor/admin** | `pnpm db:bootstrap-admin` *(idempotent; requires `BOOTSTRAP_ADMIN_*` env)* |
-| **Run application locally** | `pnpm dev` → `http://localhost:3000` |
-| **Run full verification suite** | `pnpm check` · `pnpm test:integration` · `pnpm test:e2e` · `pnpm build` |
+| **Install dependencies** | `pnpm install --frozen-lockfile` *(Node 24 LTS / 26, pnpm 12.18.0)* |
+| **Start local PostgreSQL 17** | `pnpm db:local` *(runs on `127.0.0.1:54329`)* |
+| **Run database migrations** | `pnpm db:migrate` *(local)* · `pnpm db:migrate:preview` *(Neon Preview)* |
+| **Create initial doctor account** | `pnpm db:bootstrap-admin` *(safe to re-run; never overwrites an existing PIN)* |
+| **Start local app** | `pnpm dev` → `http://localhost:3000` |
+| **Run full test suite** | `pnpm check` · `pnpm test:integration` · `pnpm test:e2e` · `pnpm build` |
+| **Run QA scenarios** | Follow [`tests/scenarios/README.md`](../../tests/scenarios/README.md) (`1-local/` → `2-preview/`) |
 
-### Stakeholder Demo Sequence
-1. **Clinic setup & visit types (`/admin/settings`, `/admin/availability`, `/admin/calendar`):** Show clinic hours, configured visit types (e.g., 15m/30m/45m + fee labels), a date override, a manual break, and live color-coded Day/Week calendar.
-2. **Frictionless web booking (`/book`):** Select a visit type, observe dynamic 15-min slot grid and visibly marked **Unavailable** times, enter details with E.164 WhatsApp consent, confirm, and open the private manage link.
-3. **24/7 WhatsApp booking & reminder reply:** Trigger the WhatsApp menu, pick visit type/date/slot, confirm booking, and demonstrate reminder Confirm/Cancel handling.
-4. **Doctor cancellation with same-day backfill (`/admin/appointments`):** Cancel a future visit with a short nonclinical reason + optional time block; inspect the generated same-day open slots and date-filtered rebooking link.
-5. **Staff boundaries & notification observability (`/admin/staff`, `/admin/appointments`):** Show receptionist booking, role-restricted actions, per-channel notification statuses (`accepted / failed / uncertain`), safe manual retry, and instant session revocation when disabling a staff account.
+### 5-Step Stakeholder Demo Flow
+1. **Clinic setup & calendar (`/admin/settings`, `/admin/availability`, `/admin/calendar`):** Show visit types (15m/30m/45m + fee labels), a holiday override, a doctor break, and the color-coded Day/Week calendar.
+2. **Phone-first WhatsApp booking (Home page → WhatsApp):** Click **Book on WhatsApp** while logged out, book in chat without any email code, and show the instant confirmation with its `/appointments` link (then show how a returning user skips the Name step).
+3. **Password-free "Sign in with WhatsApp" (`/login` → `/appointments`):** Click **Sign in with WhatsApp**, send the pre-filled `LOGIN <CODE>` message in WhatsApp, and watch the browser sign in automatically to show the booked visit.
+4. **Web booking & doctor cancellation backfill (`/book`, `/admin/appointments`):** Book on `/book` with the 15-min slot grid, then cancel as doctor with a short non-clinical reason + optional time block to show live same-day open slots and the rebooking link.
+5. **Staff limits & delivery tracking (`/admin/staff`, `/admin/appointments`):** Show receptionist booking, per-channel delivery badges (`accepted / failed / uncertain`), safe retry, and instant access revocation when disabling a staff account.
 
-### Closing Note
-Nuvortiq Smart Booking delivers dependable clinic scheduling by pairing **frictionless patient access** (web + WhatsApp + automated reminders + reception escape hatch) with **unconditional engineering discipline** (PostgreSQL GiST non-overlap, strict auth separation, application-layer PII encryption, and safe post-commit messaging).
+### Open Decisions Before First Pilot Clinic
+- Hosting region for Vercel & Neon matching local data-residency expectations.
+- Final privacy notice wording, WhatsApp consent text, and data retention schedule.
+- Final approved Meta utility template wording for confirmations, cancellations, and 24h/2h reminders.
+- Operational SOP for forgotten-PIN recovery and support ownership for `uncertain` delivery checks / Meta token rotation.
+
+> **Closing summary:** Nuvortiq Smart Booking pairs **effortless patient booking** (24/7 phone-first WhatsApp chat, one-tap WhatsApp sign-in, smart reminders, and a reception escape hatch) with **rock-solid engineering** (conflict-proof PostgreSQL scheduling, strict login isolation, encrypted contacts, and safe post-commit messaging).
