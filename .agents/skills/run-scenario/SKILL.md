@@ -10,8 +10,8 @@ Use this skill whenever the user invokes `/run-scenario <name>`, `run-scenario <
 ## Procedure
 
 1. **Resolve the scenario:**
-   - If the user passed `list` or no scenario name, list all `*.md` files in `tests/scenarios/` with a one-line summary of each and stop.
-   - Otherwise, match `<name>` against `tests/scenarios/<name>.md` (case-insensitive, allowing `-` or `_`). If no match is found, list the available scenarios and ask which one to run.
+   - If the user passed `list` or no scenario name, read `tests/scenarios/README.md` (and check for any unlisted `*.md` scenario files in `tests/scenarios/`, excluding `README.md`) and present the scenarios grouped by environment (Local, Vercel Preview, Manual Diagnostics) in recommended execution order, then stop.
+   - Otherwise, match `<name>` against `tests/scenarios/<name>.md` (case-insensitive, allowing `-` or `_`, excluding `README.md`). If no match is found, list the grouped scenarios and ask which one to run.
 
 2. **Read the scenario doc:**
    - Read `tests/scenarios/<name>.md` to confirm target environment, preconditions, command(s), and pass criteria.
